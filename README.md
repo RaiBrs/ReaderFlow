@@ -35,6 +35,20 @@ Use na URL o nome exato do seu banco. No IntelliJ, as mesmas variáveis podem se
 
 Na inicialização, o Flyway aplica as migrações e o Hibernate valida o esquema. A API fica disponível em [localhost:8080](http://localhost:8080).
 
+### Interface web
+
+Com a API em execução e o Node.js instalado, abra um segundo terminal na raiz do repositório.
+
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
+
+Abra o endereço local exibido pelo Vite. O servidor de desenvolvimento encaminha as chamadas de `/api` para a porta 8080. Para verificar os tipos e gerar a versão de produção, execute `npm run build` em `frontend/`.
+
+Na primeira visita, use **Criar conta**. Em **Biblioteca**, adicione um livro e atualize a página. O livro aparece em **Em leitura** enquanto a página estiver entre a primeira e a penúltima.
+
 ## Sessão e CSRF
 
 1. **Obtenha um token.** Chame `GET /api/auth/csrf` e guarde o cookie de sessão. A resposta JSON traz `headerName` e `token`.
