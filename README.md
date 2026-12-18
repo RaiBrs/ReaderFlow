@@ -3,10 +3,13 @@
 <p align="center">Uma biblioteca privada para organizar livros, acompanhar leituras e guardar destaques.</p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Java-25-eeeeee?style=flat-square&amp;labelColor=e3e3e3&amp;logo=openjdk&amp;logoColor=000000" alt="Java 25">
-  <img src="https://img.shields.io/badge/Spring%20Boot-eeeeee?style=flat-square&amp;logo=springboot&amp;logoColor=6DB33F" alt="Spring Boot">
-  <img src="https://img.shields.io/badge/PostgreSQL-eeeeee?style=flat-square&amp;logo=postgresql&amp;logoColor=4169E1" alt="PostgreSQL">
-  <img src="https://img.shields.io/badge/Flyway-eeeeee?style=flat-square&amp;logo=flyway&amp;logoColor=CC0200" alt="Flyway">
+  <img src="https://img.shields.io/badge/Java-25-30363D?style=flat-square&amp;labelColor=21262D&amp;logo=openjdk&amp;logoColor=F0F6FC" alt="Java 25">
+  <img src="https://img.shields.io/badge/Spring%20Boot-21262D?style=flat-square&amp;logo=springboot&amp;logoColor=6DB33F" alt="Spring Boot">
+  <img src="https://img.shields.io/badge/PostgreSQL-21262D?style=flat-square&amp;logo=postgresql&amp;logoColor=79C0FF" alt="PostgreSQL">
+  <img src="https://img.shields.io/badge/Flyway-21262D?style=flat-square&amp;logo=flyway&amp;logoColor=FF7B72" alt="Flyway">
+  <img src="https://img.shields.io/badge/React-21262D?style=flat-square&amp;logo=react&amp;logoColor=61DAFB" alt="React">
+  <img src="https://img.shields.io/badge/Vite-21262D?style=flat-square&amp;logo=vite&amp;logoColor=B69BFF" alt="Vite">
+  <img src="https://img.shields.io/badge/TypeScript-21262D?style=flat-square&amp;logo=typescript&amp;logoColor=58A6FF" alt="TypeScript">
 </p>
 
 ## ◇ O que a API oferece
