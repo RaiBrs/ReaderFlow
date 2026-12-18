@@ -4,6 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "playwright test",
+    "test:ui": "playwright test --ui",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"
   },
@@ -13,6 +15,7 @@
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^6.0.0",

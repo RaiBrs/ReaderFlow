@@ -69,3 +69,17 @@ mvn verify
 ```
 
 A cobertura inclui autenticação, isolamento entre contas, cálculo de progresso, limites dos destaques e exclusão de livros com seus destaques.
+
+Os testes unitários de serviço executam as regras com repositórios simulados. Para rodá-los sem banco, use `mvn "-Dtest=*ServiceTests" test`. Para a suíte completa, configure `DB_URL`, `DB_USERNAME` e `DB_PASSWORD` para um banco exclusivo de testes antes de executar `mvn verify`.
+
+Os testes de frontend usam Playwright com respostas HTTP controladas, em larguras desktop e mobile. O Playwright inicia e encerra um Vite exclusivo na porta 5179.
+
+```powershell
+cd frontend
+npm ci
+npx playwright install chromium
+npm test
+npm run build
+```
+
+Os cenários incluem login inválido, renovação de CSRF, sessão expirada, erros de rede e de resposta, cancelamento de edição, limites de página, conclusão da leitura e navegação por teclado. `npm run test:ui` abre o executor visual. Os testes de frontend usam API simulada. A integração da API com PostgreSQL é exercitada pela suíte Java.

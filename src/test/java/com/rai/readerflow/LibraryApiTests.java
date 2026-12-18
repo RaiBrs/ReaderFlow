@@ -2,6 +2,8 @@ package com.rai.readerflow;
 
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -188,6 +190,90 @@ class LibraryApiTests {
             assertTrue((reduced == 200 && highlighted == 400) || (reduced == 409 && highlighted == 201),
                     () -> "Redução retornou " + reduced + ", destaque retornou " + highlighted);
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{}", "{\"currentPage\":null}", "{\"currentPage\":-1}",
+            "{\"currentPage\":101}", "{\"currentPage\":1.5}", "{\"currentPage\":\"1\"}",
+            "{\"currentPage\":2147483648}", "{\"currentPage\":1,\"ownerId\":\"another-account\"}"
+    })
+    void rejectsInvalidProgressJsonAndPreservesStoredProgress(String body) throws Exception {
+        Client reader = registerAndLogin();
+        String book = createBook(reader, "Limites", 100);
+        mvc.perform(json(patch(book + "/progress"), reader, "{\"currentPage\":42}"))
+                .andExpect(status().isOk());
+        mvc.perform(json(patch(book + "/progress"), reader, body)).andExpect(status().isBadRequest());
+        mvc.perform(request(get(book), reader)).andExpect(jsonPath("$.currentPage").value(42));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "{\"title\":\"   \",\"totalPages\":100}",
+            "{\"title\":\"Livro\",\"totalPages\":0}",
+            "{\"title\":\"Livro\",\"totalPages\":-1}",
+            "{\"title\":\"Livro\",\"totalPages\":1.5}",
+            "{\"title\":\"Livro\",\"totalPages\":\"100\"}",
+            "{\"title\":\"Livro\"}",
+            "{\"title\":\"Livro\",\"totalPages\":100,\"status\":\"CONCLUIDO\"}"
+    })
+    void rejectsInvalidBookJsonWithoutCreatingARecord(String body) throws Exception {
+        Client reader = registerAndLogin();
+        mvc.perform(json(post(BOOKS), reader, body)).andExpect(status().isBadRequest());
+        mvc.perform(request(get(BOOKS), reader)).andExpect(jsonPath("$", hasSize(0)));
+    }
+
+    @Test
+    void partialEditsPreserveOmittedFieldsAndAllowClearingAuthor() throws Exception {
+        Client reader = registerAndLogin();
+        String book = createBook(reader, "Livro", 100);
+        mvc.perform(json(patch(book), reader, "{\"author\":\"Autor\"}")).andExpect(status().isOk());
+        mvc.perform(json(patch(book), reader, "{\"title\":\"Novo título\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.author").value("Autor"))
+                .andExpect(jsonPath("$.totalPages").value(100));
+        mvc.perform(json(patch(book), reader, "{\"title\":null}")).andExpect(status().isBadRequest());
+        mvc.perform(json(patch(book), reader, "{\"author\":null}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.author").isEmpty());
+        mvc.perform(request(get(book), reader)).andExpect(jsonPath("$.title").value("Novo título"));
+    }
+
+    @Test
+    void rotatesSessionAndRejectsThePreLoginCsrfToken() throws Exception {
+        Client reader = registerAndLogin();
+        String previousId = reader.session().getId();
+        // Usa uma sessão já existente para verificar a troca do token e do ID no login.
+        String email = UUID.randomUUID() + "@example.com";
+        mvc.perform(json(post("/api/auth/register"), reader, """
+                {"email":"%s","password":"password"}
+                """.formatted(email))).andExpect(status().isCreated());
+        mvc.perform(json(post("/api/auth/login"), reader, """
+                {"email":"%s","password":"password"}
+                """.formatted(email)).with(request -> {
+                    // MockMvc precisa simular também a sessão válida enviada pelo navegador.
+                    request.setRequestedSessionId(previousId);
+                    request.setRequestedSessionIdValid(true);
+                    return request;
+                })).andExpect(status().isNoContent());
+        assertNotEquals(previousId, reader.session().getId());
+        mvc.perform(json(post(BOOKS), reader, "{\"title\":\"Livro\",\"totalPages\":10}"))
+                .andExpect(status().isForbidden());
+        Client refreshed = csrf(reader.session());
+        createBook(refreshed, "Livro", 10);
+    }
+
+    @Test
+    void duplicateEmailCannotReplaceTheExistingPassword() throws Exception {
+        Client anonymous = csrf(null);
+        String email = UUID.randomUUID() + "@example.com";
+        mvc.perform(json(post("/api/auth/register"), anonymous, """
+                {"email":"%s","password":"original"}
+                """.formatted(email))).andExpect(status().isCreated());
+        mvc.perform(json(post("/api/auth/register"), anonymous, """
+                {"email":"%s","password":"different"}
+                """.formatted(email.toUpperCase()))).andExpect(status().isConflict());
+        mvc.perform(json(post("/api/auth/login"), anonymous, """
+                {"email":"%s","password":"original"}
+                """.formatted(email))).andExpect(status().isNoContent());
     }
 
     private Client registerAndLogin() throws Exception {

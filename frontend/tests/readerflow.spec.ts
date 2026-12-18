@@ -1,0 +1,252 @@
+import { expect, test, type Page } from '@playwright/test'
+import type { Book } from '../src/api'
+
+const reading: Book = {
+  id: 'book-1', title: 'O Conde de Monte Cristo', author: 'Alexandre Dumas',
+  totalPages: 1000, currentPage: 342, remainingPages: 658, progressPercent: 34, status: 'LENDO',
+}
+const completed: Book = {
+  ...reading, id: 'book-2', title: 'Dom Casmurro',
+  currentPage: 1000, remainingPages: 0, progressPercent: 100, status: 'CONCLUIDO',
+}
+
+interface ApiOptions {
+  books?: Book[]
+  authenticated?: boolean
+  patchStatus?: number
+  logoutStatus?: number
+  patchDelay?: boolean
+}
+
+// Cada teste tem sua própria sessão simulada. Requisições não previstas falham.
+async function api(page: Page, options: ApiOptions = {}) {
+  let authenticated = options.authenticated ?? true
+  let books = options.books ?? [reading, completed]
+  let token = 'before-login'
+  const writes: { method: string, path: string, body: unknown, csrf: string | undefined }[] = []
+
+  await page.route('**/api/**', async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    const method = request.method()
+    if (path === '/api/auth/csrf') {
+      return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token } })
+    }
+    if (method !== 'GET') {
+      writes.push({ method, path, body: request.postDataJSON(), csrf: request.headers()['x-csrf-token'] })
+      if (request.headers()['x-csrf-token'] !== token) return route.fulfill({ status: 403 })
+    }
+    if (path === '/api/auth/register') return route.fulfill({ status: 201, json: { id: 'user-1' } })
+    if (path === '/api/auth/login') {
+      const body = request.postDataJSON()
+      if (body.password !== 'correct-password') {
+        return route.fulfill({ status: 401, json: { detail: 'Unauthorized' } })
+      }
+      authenticated = true
+      token = 'after-login'
+      return route.fulfill({ status: 204 })
+    }
+    if (!authenticated) return route.fulfill({ status: 401 })
+    if (path === '/api/auth/logout') {
+      if (options.logoutStatus) return route.fulfill({ status: options.logoutStatus })
+      authenticated = false
+      return route.fulfill({ status: 204 })
+    }
+    if (path === '/api/books' && method === 'GET') return route.fulfill({ json: books })
+    if (path === '/api/books' && method === 'POST') {
+      const body = request.postDataJSON()
+      const created: Book = {
+        ...reading, ...body, id: 'created-book', currentPage: 0,
+        remainingPages: body.totalPages, progressPercent: 0, status: 'QUERO_LER',
+      }
+      books = [...books, created]
+      return route.fulfill({ status: 201, json: created })
+    }
+    if (path === '/api/books/book-1/progress' && method === 'PATCH') {
+      if (options.patchDelay) await new Promise(resolve => setTimeout(resolve, 250))
+      if (options.patchStatus) {
+        return route.fulfill({ status: options.patchStatus, json: { detail: 'Página inválida.' } })
+      }
+      const pageNumber = request.postDataJSON().currentPage
+      const updated: Book = {
+        ...reading, currentPage: pageNumber, remainingPages: 1000 - pageNumber,
+        progressPercent: Math.floor(pageNumber / 10),
+        status: pageNumber === 1000 ? 'CONCLUIDO' : pageNumber === 0 ? 'QUERO_LER' : 'LENDO',
+      }
+      books = books.map(book => book.id === updated.id ? updated : book)
+      return route.fulfill({ json: updated })
+    }
+    throw new Error('Requisição inesperada: ' + method + ' ' + path)
+  })
+  return writes
+}
+
+async function credentials(page: Page, password = 'correct-password') {
+  await page.getByLabel('E-mail').fill('reader@example.com')
+  await page.getByLabel('Senha').fill(password)
+}
+
+test('restaura a sessão, filtra LENDO e mantém concluídos na Biblioteca', async ({ page }) => {
+  await api(page)
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: reading.title })).toBeVisible()
+  await expect(page.getByRole('heading', { name: completed.title })).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByRole('heading', { name: reading.title })).toBeVisible()
+  await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
+  await expect(page.getByRole('heading', { name: completed.title })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test('login inválido preserva o formulário e permite tentar novamente', async ({ page }) => {
+  const writes = await api(page, { authenticated: false })
+  await page.goto('/')
+  await credentials(page, 'wrong-password')
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click()
+  await expect(page.getByRole('alert')).toHaveText('E-mail ou senha inválidos.')
+  await page.getByLabel('Senha').fill('correct-password')
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Em leitura' })).toBeVisible()
+  expect(writes.map(write => write.csrf)).toEqual(['before-login', 'before-login'])
+})
+
+test('cadastro seguido de login e logout usa o novo token CSRF', async ({ page }) => {
+  const writes = await api(page, { authenticated: false, books: [] })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Criar conta', exact: true }).click()
+  await credentials(page)
+  await page.getByRole('button', { name: 'Criar conta', exact: true }).click()
+  await expect(page.getByText('Adicione seu primeiro livro para começar.')).toBeVisible()
+  await page.getByRole('button', { name: 'Sair', exact: true }).click()
+  await expect(page.getByLabel('Senha')).toBeVisible()
+  expect(writes.map(write => [write.path, write.csrf])).toEqual([
+    ['/api/auth/register', 'before-login'], ['/api/auth/login', 'before-login'],
+    ['/api/auth/logout', 'after-login'],
+  ])
+})
+
+test('biblioteca vazia permite adicionar livro sem autor', async ({ page }) => {
+  const writes = await api(page, { books: [] })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Abrir biblioteca' }).click()
+  await page.getByRole('button', { name: 'Adicionar livro' }).click()
+  await page.getByLabel('Título').fill('  Livro novo  ')
+  await page.getByLabel('Total de páginas').fill('250')
+  await page.getByRole('button', { name: 'Salvar', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Livro novo' })).toBeVisible()
+  expect(writes[0]).toMatchObject({ method: 'POST', body: { title: 'Livro novo', author: null, totalPages: 250 } })
+})
+
+test('concluir livro remove da lista atual e preserva na Biblioteca', async ({ page }) => {
+  const writes = await api(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Atualizar página de ' + reading.title }).click()
+  await page.getByLabel('Página atual').fill('1000')
+  await page.getByRole('button', { name: 'Salvar', exact: true }).click()
+  await expect(page.getByRole('status')).toHaveText(reading.title + ' está na Biblioteca.')
+  await expect(page.getByRole('heading', { name: reading.title })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
+  await expect(page.getByRole('progressbar', { name: 'Leitura de ' + reading.title })).toHaveAttribute('value', '1000')
+  expect(writes[0]).toMatchObject({ method: 'PATCH', body: { currentPage: 1000 } })
+})
+
+test('cancelar a edição preserva a página e não envia escrita', async ({ page }) => {
+  const writes = await api(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Atualizar página de ' + reading.title }).click()
+  await page.getByLabel('Página atual').fill('500')
+  await page.getByRole('button', { name: 'Cancelar', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByText('Página 342 de 1.000')).toBeVisible()
+  expect(writes).toHaveLength(0)
+})
+
+for (const invalid of ['-1', '1001', '1.5', '']) {
+  test('validação nativa bloqueia página inválida ' + JSON.stringify(invalid), async ({ page }) => {
+    const writes = await api(page)
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Atualizar página de ' + reading.title }).click()
+    const input = page.getByLabel('Página atual')
+    await input.fill(invalid)
+    await page.getByRole('button', { name: 'Salvar', exact: true }).click()
+    await expect(input).toBeFocused()
+    expect(await input.evaluate((node: HTMLInputElement) => node.checkValidity())).toBe(false)
+    expect(writes).toHaveLength(0)
+  })
+}
+
+test('erro ao salvar mantém os valores e permite uma nova tentativa', async ({ page }) => {
+  const writes = await api(page)
+  await page.route('**/api/books/book-1/progress', route =>
+    route.fulfill({ status: 400, json: { detail: 'Página inválida.' } }), { times: 1 })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Atualizar página de ' + reading.title }).click()
+  await page.getByLabel('Página atual').fill('500')
+  await page.getByRole('button', { name: 'Salvar', exact: true }).click()
+  await expect(page.getByRole('alert')).toHaveText('Página inválida.')
+  await expect(page.getByLabel('Página atual')).toHaveValue('500')
+  await expect(page.getByRole('button', { name: 'Salvar', exact: true })).toBeEnabled()
+  await expect(page.getByText('Página 342 de 1.000')).toBeVisible()
+  await page.getByRole('button', { name: 'Salvar', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByText('Página 500 de 1.000')).toBeVisible()
+  expect(writes).toHaveLength(1)
+})
+
+test('sessão expirada ao salvar volta ao login com aviso', async ({ page }) => {
+  await api(page, { patchStatus: 401 })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Atualizar página de ' + reading.title }).click()
+  await page.getByRole('button', { name: 'Salvar', exact: true }).click()
+  await expect(page.getByRole('alert')).toHaveText('Sua sessão expirou. Entre novamente.')
+  await expect(page.getByLabel('Senha')).toBeVisible()
+  await expect(page.getByRole('heading', { name: reading.title })).toHaveCount(0)
+})
+
+test('falha no logout mantém a biblioteca e informa o erro', async ({ page }) => {
+  await api(page, { logoutStatus: 500 })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Sair', exact: true }).click()
+  await expect(page.getByRole('alert')).toHaveText('Serviço indisponível. Tente novamente em instantes.')
+  await expect(page.getByRole('heading', { name: reading.title })).toBeVisible()
+})
+
+for (const failure of ['network', 'server', 'malformed', 'contract'] as const) {
+  test('consulta falha por ' + failure + ' e se recupera ao tentar novamente', async ({ page }) => {
+    await api(page)
+    // Este interceptor vale só para a primeira consulta.
+    await page.route('**/api/books', async route => {
+      if (failure === 'network') return route.abort('failed')
+      if (failure === 'server') return route.fulfill({ status: 503 })
+      if (failure === 'malformed') return route.fulfill({ contentType: 'application/json', body: '{' })
+      return route.fulfill({ json: [{ id: 'incomplete' }] })
+    }, { times: 1 })
+    await page.goto('/')
+    await expect(page.getByRole('alert')).toBeVisible()
+    await page.getByRole('button', { name: 'Tentar novamente' }).click()
+    await expect(page.getByRole('heading', { name: reading.title })).toBeVisible()
+  })
+}
+
+test('bloqueia envios duplicados enquanto a atualização está pendente', async ({ page }) => {
+  const writes = await api(page, { patchDelay: true })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Atualizar página de ' + reading.title }).click()
+  await page.getByLabel('Página atual').fill('500')
+  await page.getByRole('button', { name: 'Salvar', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Salvando…', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Cancelar', exact: true })).toBeDisabled()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(writes).toHaveLength(1)
+})
+
+test('texto do livro é exibido como texto e o favicon carrega', async ({ page }) => {
+  const title = '<img src=x onerror=alert(1)>'
+  await api(page, { books: [{ ...reading, title }] })
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: title })).toBeVisible()
+  await expect(page.locator('article img')).toHaveCount(0)
+  await expect(page.locator('.brand img')).toHaveJSProperty('naturalWidth', 256)
+  const favicon = await page.locator('link[rel="icon"]').getAttribute('href')
+  expect((await page.request.get(favicon!)).ok()).toBe(true)
+})

@@ -1,0 +1,114 @@
+package com.rai.readerflow.service;
+
+import com.rai.readerflow.dto.BookData;
+import com.rai.readerflow.entity.Book;
+import com.rai.readerflow.exception.ApiException;
+import com.rai.readerflow.repository.BookRepository;
+import com.rai.readerflow.repository.HighlightRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class BookServiceTests {
+    private final BookRepository books = mock(BookRepository.class);
+    private final HighlightRepository highlights = mock(HighlightRepository.class);
+    private final UUID owner = UUID.randomUUID();
+    private final UUID bookId = UUID.randomUUID();
+    private final BookService service = new BookService(books, highlights);
+    private Book book;
+
+    @BeforeEach
+    void existingBook() {
+        book = new Book(owner, "Livro", "Autor", 1000);
+        when(books.findForUpdateByIdAndOwnerId(bookId, owner)).thenReturn(Optional.of(book));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "0, 1000, 0, QUERO_LER",
+            "1, 999, 0, LENDO",
+            "999, 1, 99, LENDO",
+            "1000, 0, 100, CONCLUIDO"
+    })
+    void derivesProgressAtBoundaries(int page, int remaining, int percent, String status) {
+        var result = service.updateProgress(owner, bookId, page);
+        assertAll(
+                () -> assertEquals(page, result.currentPage()),
+                () -> assertEquals(remaining, result.remainingPages()),
+                () -> assertEquals(percent, result.progressPercent()),
+                () -> assertEquals(status, result.status().name()));
+    }
+
+    @Test
+    void handlesLargePageCountsWithoutOverflow() {
+        book.update("Livro", null, Integer.MAX_VALUE);
+        var result = service.updateProgress(owner, bookId, Integer.MAX_VALUE - 1);
+        assertEquals(99, result.progressPercent());
+        assertEquals(1, result.remainingPages());
+    }
+
+    @Test
+    void onePageBookCanBeCompletedAndReturnedToZero() {
+        book.update("Livro", null, 1);
+        assertEquals(BookData.ReadingStatus.CONCLUIDO, service.updateProgress(owner, bookId, 1).status());
+        assertEquals(BookData.ReadingStatus.QUERO_LER, service.updateProgress(owner, bookId, 0).status());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {-1, 1001})
+    void rejectsInvalidProgressWithoutChangingTheBook(int page) {
+        book.updateProgress(50);
+        assertThrows(ApiException.class, () -> service.updateProgress(owner, bookId, page));
+        assertEquals(50, book.currentPage());
+    }
+
+    @Test
+    void recalculatesStatusWhenTotalChanges() {
+        book.updateProgress(500);
+        assertEquals(BookData.ReadingStatus.CONCLUIDO,
+                service.update(owner, bookId, new BookData.Patch(null, false, null, 500)).status());
+        assertEquals(BookData.ReadingStatus.LENDO,
+                service.update(owner, bookId, new BookData.Patch(null, false, null, 501)).status());
+    }
+
+    @Test
+    void distinguishesOmittedAuthorFromExplicitNull() {
+        service.update(owner, bookId, new BookData.Patch("Novo título", false, null, null));
+        assertEquals("Autor", book.author());
+        service.update(owner, bookId, new BookData.Patch(null, true, null, null));
+        assertNull(book.author());
+    }
+
+    @Test
+    void rejectsReductionBelowCurrentPageBeforeChangingAnyField() {
+        book.updateProgress(800);
+        assertThrows(ApiException.class,
+                () -> service.update(owner, bookId, new BookData.Patch("Outro", true, null, 799)));
+        assertEquals("Livro", book.title());
+        assertEquals("Autor", book.author());
+        assertEquals(1000, book.totalPages());
+    }
+
+    @Test
+    void rejectsReductionBelowAHighlight() {
+        when(highlights.existsByBookIdAndPageGreaterThan(bookId, 900)).thenReturn(true);
+        assertThrows(ApiException.class,
+                () -> service.update(owner, bookId, new BookData.Patch(null, false, null, 900)));
+        assertEquals(1000, book.totalPages());
+    }
+
+    @Test
+    void missingOrUnownedBookCannotBeModified() {
+        when(books.findForUpdateByIdAndOwnerId(bookId, owner)).thenReturn(Optional.empty());
+        assertThrows(ApiException.class, () -> service.updateProgress(owner, bookId, 1));
+        verifyNoInteractions(highlights);
+    }
+}
