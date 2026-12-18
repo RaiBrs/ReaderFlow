@@ -1,0 +1,87 @@
+package com.rai.readerflow.service;
+
+import com.rai.readerflow.dto.HighlightData;
+import com.rai.readerflow.entity.Book;
+import com.rai.readerflow.entity.Highlight;
+import com.rai.readerflow.exception.ApiException;
+import com.rai.readerflow.repository.BookRepository;
+import com.rai.readerflow.repository.HighlightRepository;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.UUID;
+
+@Service
+@Transactional(readOnly = true)
+public class HighlightService {
+    private final BookRepository books;
+    private final HighlightRepository highlights;
+
+    public HighlightService(BookRepository books, HighlightRepository highlights) {
+        this.books = books;
+        this.highlights = highlights;
+    }
+
+    @Transactional
+    public HighlightData.Response create(UUID ownerId, UUID bookId, Integer page, String content) {
+        Book book = lockBook(ownerId, bookId);
+        validate(book, page, content);
+        return response(highlights.save(new Highlight(bookId, page, normalize(content))));
+    }
+
+    public List<HighlightData.Response> list(UUID ownerId, UUID bookId) {
+        if (!books.existsByIdAndOwnerId(bookId, ownerId)) {
+            throw ApiException.bookNotFound();
+        }
+        return highlights.findAllByBookIdOrderByIdAsc(bookId).stream()
+                .map(HighlightService::response)
+                .toList();
+    }
+
+    @Transactional
+    public HighlightData.Response update(UUID ownerId, UUID bookId, UUID highlightId, HighlightData.Patch patch) {
+        Book book = lockBook(ownerId, bookId);
+        Highlight highlight = findHighlight(bookId, highlightId);
+        Integer page = patch.pageProvided() ? patch.page() : highlight.page();
+        String content = patch.contentProvided() ? patch.content() : highlight.content();
+
+        // Valida o estado final após combinar os campos presentes com os valores atuais.
+        validate(book, page, content);
+        highlight.update(page, normalize(content));
+        return response(highlight);
+    }
+
+    @Transactional
+    public void delete(UUID ownerId, UUID bookId, UUID highlightId) {
+        lockBook(ownerId, bookId);
+        highlights.delete(findHighlight(bookId, highlightId));
+    }
+
+    private Book lockBook(UUID ownerId, UUID bookId) {
+        return books.findForUpdateByIdAndOwnerId(bookId, ownerId)
+                .orElseThrow(ApiException::bookNotFound);
+    }
+
+    private Highlight findHighlight(UUID bookId, UUID highlightId) {
+        return highlights.findByIdAndBookId(highlightId, bookId)
+                .orElseThrow(ApiException::highlightNotFound);
+    }
+
+    private static void validate(Book book, Integer page, String content) {
+        if (page != null && (page < 1 || page > book.totalPages())) {
+            throw ApiException.invalid("page deve estar entre 1 e " + book.totalPages() + ".");
+        }
+        if (page == null && normalize(content) == null) {
+            throw ApiException.invalid("Informe uma página ou um texto para o destaque.");
+        }
+    }
+
+    private static String normalize(String content) {
+        return content == null || content.isBlank() ? null : content;
+    }
+
+    private static HighlightData.Response response(Highlight highlight) {
+        return new HighlightData.Response(highlight.id(), highlight.page(), highlight.content());
+    }
+}

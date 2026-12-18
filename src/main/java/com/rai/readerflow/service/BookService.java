@@ -1,0 +1,116 @@
+package com.rai.readerflow.service;
+
+import com.rai.readerflow.dto.BookData;
+import com.rai.readerflow.dto.BookData.ReadingStatus;
+import com.rai.readerflow.entity.Book;
+import com.rai.readerflow.exception.ApiException;
+import com.rai.readerflow.repository.BookRepository;
+import com.rai.readerflow.repository.HighlightRepository;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.UUID;
+
+@Service
+@Transactional(readOnly = true)
+public class BookService {
+    private final BookRepository books;
+    private final HighlightRepository highlights;
+
+    public BookService(BookRepository books, HighlightRepository highlights) {
+        this.books = books;
+        this.highlights = highlights;
+    }
+
+    @Transactional
+    public BookData.Response create(UUID ownerId, String title, String author, int totalPages) {
+        validateTitle(title);
+        validateTotal(totalPages);
+        Book book = new Book(ownerId, title.strip(), author, totalPages);
+        return response(books.save(book));
+    }
+
+    public List<BookData.Response> list(UUID ownerId) {
+        return books.findAllByOwnerIdOrderByTitleAscIdAsc(ownerId).stream()
+                .map(BookService::response)
+                .toList();
+    }
+
+    public BookData.Response get(UUID ownerId, UUID bookId) {
+        return response(books.findByIdAndOwnerId(bookId, ownerId).orElseThrow(ApiException::bookNotFound));
+    }
+
+    @Transactional
+    public BookData.Response update(UUID ownerId, UUID bookId, BookData.Patch patch) {
+        Book book = lockBook(ownerId, bookId);
+        String title = patch.title() == null ? book.title() : patch.title();
+        String author = patch.authorProvided() ? patch.author() : book.author();
+        int totalPages = patch.totalPages() == null ? book.totalPages() : patch.totalPages();
+        validateTitle(title);
+        validateTotal(totalPages);
+
+        if (totalPages < book.totalPages()) {
+            if (totalPages < book.currentPage()) {
+                throw ApiException.conflict("O total de páginas ficaria abaixo da página atual.");
+            }
+            if (highlights.existsByBookIdAndPageGreaterThan(bookId, totalPages)) {
+                throw ApiException.conflict("Há um destaque acima do novo total de páginas.");
+            }
+        }
+
+        book.update(title.strip(), author, totalPages);
+        return response(book);
+    }
+
+    @Transactional
+    public BookData.Response updateProgress(UUID ownerId, UUID bookId, int page) {
+        Book book = lockBook(ownerId, bookId);
+        if (page < 0 || page > book.totalPages()) {
+            throw ApiException.invalid("currentPage deve estar entre 0 e " + book.totalPages() + ".");
+        }
+
+        book.updateProgress(page);
+        return response(book);
+    }
+
+    @Transactional
+    public void delete(UUID ownerId, UUID bookId) {
+        // A FK remove os destaques na mesma operação de exclusão no banco.
+        books.delete(lockBook(ownerId, bookId));
+    }
+
+    private Book lockBook(UUID ownerId, UUID bookId) {
+        return books.findForUpdateByIdAndOwnerId(bookId, ownerId)
+                .orElseThrow(ApiException::bookNotFound);
+    }
+
+    private static void validateTitle(String title) {
+        if (title == null || title.isBlank()) {
+            throw ApiException.invalid("title deve conter um título.");
+        }
+    }
+
+    private static void validateTotal(int totalPages) {
+        if (totalPages <= 0) {
+            throw ApiException.invalid("totalPages deve ser positivo.");
+        }
+    }
+
+    private static BookData.Response response(Book book) {
+        int currentPage = book.currentPage();
+        int totalPages = book.totalPages();
+        ReadingStatus status = ReadingStatus.LENDO;
+        if (currentPage == 0) {
+            status = ReadingStatus.QUERO_LER;
+        } else if (currentPage == totalPages) {
+            status = ReadingStatus.CONCLUIDO;
+        }
+
+        // A divisão inteira arredonda para baixo. O long evita overflow na multiplicação.
+        int progressPercent = (int) (currentPage * 100L / totalPages);
+        return new BookData.Response(
+                book.id(), book.title(), book.author(), totalPages, currentPage,
+                totalPages - currentPage, progressPercent, status);
+    }
+}

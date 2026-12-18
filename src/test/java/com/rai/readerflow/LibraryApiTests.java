@@ -1,0 +1,245 @@
+package com.rai.readerflow;
+
+import com.jayway.jsonpath.JsonPath;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.mock.web.MockHttpSession;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import static org.hamcrest.Matchers.hasSize;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+class LibraryApiTests {
+    private static final String BOOKS = "/api/books";
+    private static final String PASSWORD = "readerflow-test-password";
+
+    @Autowired
+    private MockMvc mvc;
+
+    @Autowired
+    private JdbcClient database;
+
+    @Test
+    void followsTwoBooksAndPreservesHighlightsAfterCompletion() throws Exception {
+        Client reader = registerAndLogin();
+        String firstBook = createBook(reader, "O Conde de Monte Cristo", 1000);
+        String secondBook = createBook(reader, "Dom Casmurro", 200);
+        mvc.perform(request(get(BOOKS), reader))
+                .andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(2)));
+
+        mvc.perform(json(patch(firstBook + "/progress"), reader, """
+                {"currentPage":999}
+                """))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.progressPercent").value(99))
+                .andExpect(jsonPath("$.remainingPages").value(1)).andExpect(jsonPath("$.status").value("LENDO"));
+        mvc.perform(json(patch(secondBook + "/progress"), reader, """
+                {"currentPage":1}
+                """))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("LENDO"));
+        mvc.perform(json(patch(firstBook + "/progress"), reader, """
+                {"currentPage":1000}
+                """))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CONCLUIDO"))
+                .andExpect(jsonPath("$.progressPercent").value(100));
+        mvc.perform(json(patch(firstBook + "/progress"), reader, """
+                {"currentPage":999.5}
+                """)).andExpect(status().isBadRequest());
+
+        String passages = firstBook + "/highlights";
+        mvc.perform(json(post(passages), reader, """
+                {"page":950,"content":"Trecho para o artigo"}
+                """)).andExpect(status().isCreated());
+        mvc.perform(request(get(passages), reader)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].content").value("Trecho para o artigo"));
+        mvc.perform(request(get(firstBook), reader)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONCLUIDO"));
+
+        mvc.perform(json(patch(firstBook + "/progress"), reader, """
+                {"currentPage":949}
+                """)).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("LENDO"));
+        mvc.perform(json(patch(firstBook), reader, """
+                {"title":"Título que deve ser preservado apenas se a edição passar","totalPages":949}
+                """)).andExpect(status().isConflict());
+        mvc.perform(request(get(firstBook), reader)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalPages").value(1000))
+                .andExpect(jsonPath("$.title").value("O Conde de Monte Cristo"));
+        mvc.perform(json(patch(firstBook), reader, """
+                {"totalPages":950,"author":null}
+                """)).andExpect(status().isOk()).andExpect(jsonPath("$.totalPages").value(950));
+
+        mvc.perform(request(delete(firstBook), reader)).andExpect(status().isNoContent());
+        UUID deletedId = UUID.fromString(firstBook.substring(BOOKS.length() + 1));
+        assertEquals(0L, database.sql("SELECT count(*) FROM highlights WHERE book_id = :id")
+                .param("id", deletedId).query(Long.class).single());
+        mvc.perform(request(get(passages), reader)).andExpect(status().isNotFound());
+        mvc.perform(request(get(secondBook), reader)).andExpect(status().isOk());
+    }
+
+    @Test
+    void isolatesAccountsAndChecksHighlightBelongsToTheBookInThePath() throws Exception {
+        Client owner = registerAndLogin();
+        Client stranger = registerAndLogin();
+        String ownedBook = createBook(owner, "Livro privado", 100);
+        String otherBook = createBook(owner, "Outro livro", 100);
+        MvcResult created = mvc.perform(json(post(ownedBook + "/highlights"), owner, """
+                {"page":42}
+                """)).andExpect(status().isCreated()).andReturn();
+        String highlightId = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+        String highlight = ownedBook + "/highlights/" + highlightId;
+
+        mvc.perform(request(get(BOOKS), stranger)).andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
+        mvc.perform(request(get(ownedBook), stranger)).andExpect(status().isNotFound());
+        mvc.perform(json(patch(ownedBook), stranger, """
+                {"title":"Tentativa"}
+                """)).andExpect(status().isNotFound());
+        mvc.perform(json(patch(ownedBook + "/progress"), stranger, """
+                {"currentPage":1}
+                """)).andExpect(status().isNotFound());
+        mvc.perform(request(delete(ownedBook), stranger)).andExpect(status().isNotFound());
+        mvc.perform(json(post(ownedBook + "/highlights"), stranger, """
+                {"page":1}
+                """)).andExpect(status().isNotFound());
+        mvc.perform(request(get(ownedBook + "/highlights"), stranger)).andExpect(status().isNotFound());
+        mvc.perform(json(patch(highlight), stranger, """
+                {"content":"Tentativa"}
+                """)).andExpect(status().isNotFound());
+        mvc.perform(request(delete(highlight), stranger)).andExpect(status().isNotFound());
+        mvc.perform(request(delete(otherBook + "/highlights/" + highlightId), owner))
+                .andExpect(status().isNotFound());
+        mvc.perform(request(get(ownedBook + "/highlights"), owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].page").value(42));
+    }
+
+    @Test
+    void validatesTheFinalHighlightAfterApplyingAPatch() throws Exception {
+        Client reader = registerAndLogin();
+        String passages = createBook(reader, "Livro de uma página", 1) + "/highlights";
+        mvc.perform(json(post(passages), reader, """
+                {"page":0,"content":"Texto válido"}
+                """)).andExpect(status().isBadRequest());
+
+        MvcResult created = mvc.perform(json(post(passages), reader, """
+                {"page":1}
+                """)).andExpect(status().isCreated()).andReturn();
+        String id = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+        String url = passages + "/" + id;
+        mvc.perform(json(patch(url), reader, """
+                {"page":null}
+                """)).andExpect(status().isBadRequest());
+        mvc.perform(request(get(passages), reader)).andExpect(jsonPath("$[0].page").value(1));
+        mvc.perform(json(patch(url), reader, """
+                {"page":null,"content":"Somente texto"}
+                """)).andExpect(status().isOk()).andExpect(jsonPath("$.page").isEmpty())
+                .andExpect(jsonPath("$.content").value("Somente texto"));
+        mvc.perform(request(delete(url), reader)).andExpect(status().isNoContent());
+        mvc.perform(request(get(passages), reader)).andExpect(jsonPath("$", hasSize(0)));
+    }
+
+    @Test
+    void requiresCsrfAndInvalidatesTheSessionAtLogout() throws Exception {
+        Client reader = registerAndLogin();
+        mvc.perform(get(BOOKS)).andExpect(status().isUnauthorized());
+        mvc.perform(post(BOOKS).session(reader.session())).andExpect(status().isForbidden());
+        mvc.perform(request(post("/api/auth/logout"), reader)).andExpect(status().isNoContent());
+        mvc.perform(get(BOOKS).session(reader.session())).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void cannotReduceTotalAndCreateAnOutOfRangeHighlightConcurrently() throws Exception {
+        Client reader = registerAndLogin();
+        String book = createBook(reader, "Edição em revisão", 100);
+        CountDownLatch start = new CountDownLatch(1);
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var reduce = executor.submit(() -> {
+                start.await();
+                return mvc.perform(json(patch(book), reader, """
+                        {"totalPages":50}
+                        """)).andReturn().getResponse().getStatus();
+            });
+            var highlight = executor.submit(() -> {
+                start.await();
+                return mvc.perform(json(post(book + "/highlights"), reader, """
+                        {"page":80}
+                        """)).andReturn().getResponse().getStatus();
+            });
+            start.countDown();
+
+            int reduced = reduce.get(10, TimeUnit.SECONDS);
+            int highlighted = highlight.get(10, TimeUnit.SECONDS);
+            assertTrue((reduced == 200 && highlighted == 400) || (reduced == 409 && highlighted == 201),
+                    () -> "Redução retornou " + reduced + ", destaque retornou " + highlighted);
+        }
+    }
+
+    private Client registerAndLogin() throws Exception {
+        Client anonymous = csrf(null);
+        String email = UUID.randomUUID() + "@example.com";
+        mvc.perform(json(post("/api/auth/register"), anonymous, """
+                {"name":"Rai","email":"%s","password":"%s"}
+                """.formatted(email, PASSWORD)))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.password").doesNotExist())
+                .andExpect(jsonPath("$.passwordHash").doesNotExist());
+        assertNull(anonymous.session().getAttribute("SPRING_SECURITY_CONTEXT"));
+        assertNotEquals(PASSWORD, database.sql("SELECT password_hash FROM users WHERE email = :email")
+                .param("email", email).query(String.class).single());
+
+        mvc.perform(json(post("/api/auth/login"), anonymous, """
+                {"email":"%s","password":"senha-incorreta"}
+                """.formatted(email))).andExpect(status().isUnauthorized());
+
+        MvcResult login = mvc.perform(json(post("/api/auth/login"), anonymous, """
+                {"email":"%s","password":"%s"}
+                """.formatted(email, PASSWORD))).andExpect(status().isNoContent()).andReturn();
+        return csrf((MockHttpSession) login.getRequest().getSession(false));
+    }
+
+    private Client csrf(MockHttpSession session) throws Exception {
+        MockHttpServletRequestBuilder request = get("/api/auth/csrf");
+        if (session != null) {
+            request.session(session);
+        }
+        MvcResult result = mvc.perform(request).andExpect(status().isOk()).andReturn();
+        String body = result.getResponse().getContentAsString();
+        return new Client((MockHttpSession) result.getRequest().getSession(false),
+                JsonPath.read(body, "$.headerName"), JsonPath.read(body, "$.token"));
+    }
+
+    private String createBook(Client reader, String title, int pages) throws Exception {
+        return mvc.perform(json(post(BOOKS), reader, """
+                {"title":"%s","totalPages":%d}
+                """.formatted(title, pages)))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.currentPage").value(0))
+                .andExpect(jsonPath("$.status").value("QUERO_LER"))
+                .andReturn().getResponse().getHeader("Location");
+    }
+
+    private static MockHttpServletRequestBuilder request(MockHttpServletRequestBuilder request, Client client) {
+        return request.session(client.session()).header(client.csrfHeader(), client.csrfToken());
+    }
+
+    private static MockHttpServletRequestBuilder json(
+            MockHttpServletRequestBuilder request, Client client, String body) {
+        return request(request, client).contentType("application/json").content(body);
+    }
+
+    private record Client(MockHttpSession session, String csrfHeader, String csrfToken) {}
+}
