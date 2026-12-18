@@ -66,6 +66,8 @@ header { border-bottom: 1px solid #303030; }
 }
 .bar { max-width: 976px; min-height: 76px; flex-wrap: wrap; }
 .bar strong { font-size: 20px; line-height: 28px; }
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand img { display: block; flex-shrink: 0; }
 .logout { width: 54px; }
 nav { gap: 30px; }
 nav button { position: relative; }

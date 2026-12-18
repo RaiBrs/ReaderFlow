@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { addBook, errorMessage, logout, SessionExpired, updatePage, type Book } from './api'
+import { Brand } from './Brand'
 
 const number = new Intl.NumberFormat('pt-BR')
 
@@ -102,7 +103,7 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
     <>
       <header>
         <div className="bar">
-          <strong>ReaderFlow</strong>
+          <Brand />
           <nav aria-label="Leituras">
             <button aria-pressed={!library} onClick={() => showLibrary(false)}>Em leitura</button>
             <button aria-pressed={library} onClick={() => showLibrary(true)}>Biblioteca</button>

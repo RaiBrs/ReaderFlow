@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { errorMessage, listBooks, login, register, SessionExpired, type Book } from './api'
 import { Bookshelf } from './Bookshelf'
+import { Brand } from './Brand'
 import '@fontsource-variable/inter'
 import './styles.css'
 
@@ -88,7 +89,7 @@ function App() {
   const load = () => setScreen({ name: 'loading' })
   return (
     <>
-      <header><div className="bar"><strong>ReaderFlow</strong></div></header>
+      <header><div className="bar"><Brand /></div></header>
       {screen.name === 'login' && <Login onLogin={load} notice={screen.notice} />}
       {screen.name === 'loading' && <main role="status">Carregando biblioteca…</main>}
       {screen.name === 'error' && (
