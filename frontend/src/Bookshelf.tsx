@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   addBook,
+  deleteBook,
   errorMessage,
   logout,
   SessionExpired,
@@ -12,7 +13,7 @@ import { Brand } from './Brand'
 
 const number = new Intl.NumberFormat('pt-BR')
 
-type Editor = { mode: 'new' } | { mode: 'details' | 'progress', book: Book }
+type Editor = { mode: 'new' } | { mode: 'details' | 'progress' | 'delete', book: Book }
 
 function BookCard({ book, onEdit }: { book: Book, onEdit: (editor: Editor) => void }) {
   return (
@@ -22,6 +23,9 @@ function BookCard({ book, onEdit }: { book: Book, onEdit: (editor: Editor) => vo
         {book.author && <p>{book.author}</p>}
       </div>
       <div className="book-actions">
+        <button className="danger" onClick={() => onEdit({ mode: 'delete', book })} aria-label={'Excluir livro ' + book.title}>
+          Excluir
+        </button>
         <button onClick={() => onEdit({ mode: 'details', book })} aria-label={'Editar livro ' + book.title}>
           Editar livro
         </button>
@@ -55,6 +59,7 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const dialog = useRef<HTMLDialogElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
   const visible = library ? books : books.filter(book => book.status === 'LENDO')
   const count = visible.length === 1 ? '1 livro' : visible.length + ' livros'
 
@@ -68,9 +73,27 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
     setNotice('')
   }
 
+  async function remove(book: Book) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      await deleteBook(book.id)
+      setBooks(current => current.filter(item => item.id !== book.id))
+      setNotice('Livro excluído: ' + book.title + '.')
+      dialog.current?.close()
+      heading.current?.focus()
+    } catch (error) {
+      if (error instanceof SessionExpired) onExit(error.message)
+      else setError(errorMessage(error))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!editing || busy) return
+    if (!editing || editing.mode === 'delete' || busy) return
     const form = event.currentTarget
     const data = new FormData(form)
     setBusy(true)
@@ -140,27 +163,44 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
       <main>
         <div className="heading">
           <div>
-            <h1>{library ? 'Biblioteca' : 'Em leitura'}</h1>
+            <h1 ref={heading} tabIndex={-1}>{library ? 'Biblioteca' : 'Em leitura'}</h1>
             <p>{count} {library ? 'na biblioteca' : 'em andamento'}</p>
           </div>
           {library && <button className="primary" onClick={() => openEditor({ mode: 'new' })}>Adicionar livro</button>}
         </div>
         <div role="status">{notice}</div>
         {error && !editing && <p role="alert">{error}</p>}
-        <div className="list">
-          {visible.map(book => <BookCard key={book.id} book={book} onEdit={openEditor} />)}
-          {!visible.length && (
+        {visible.length > 0 ? (
+            <ul className="list books" aria-label={library ? 'Livros da biblioteca' : 'Livros em leitura'}>
+              {visible.map(book => <li key={book.id}><BookCard book={book} onEdit={openEditor} /></li>)}
+            </ul>
+        ) : (
             <div className="empty">
               <p>{books.length ? 'Atualize a página de um livro para começar a leitura.' : 'Adicione seu primeiro livro para começar.'}</p>
               {!library && <button className="outline" onClick={() => showLibrary(true)}>Abrir biblioteca</button>}
             </div>
-          )}
-        </div>
+        )}
       </main>
       {editing && <dialog ref={dialog} aria-labelledby="editor-title"
+        aria-describedby={editing.mode === 'delete' ? 'delete-warning' : undefined}
         onClose={() => { setEditing(null); setError('') }}
         onCancel={event => { if (busy) event.preventDefault() }}>
-        <form onSubmit={save}>
+        {editing.mode === 'delete' ? (
+          <div className="confirmation">
+            <h2 id="editor-title">Excluir livro?</h2>
+            <p id="delete-warning">
+              O livro <strong>“{editing.book.title}”</strong> e todos os seus destaques serão excluídos.
+              Essa ação não pode ser desfeita.
+            </p>
+            {error && <p role="alert">{error}</p>}
+            <div className="actions">
+              <button disabled={busy} onClick={() => dialog.current?.close()}>Cancelar</button>
+              <button className="primary delete" disabled={busy} onClick={() => remove(editing.book)}>
+                {busy ? 'Excluindo…' : 'Excluir livro'}
+              </button>
+            </div>
+          </div>
+        ) : <form onSubmit={save}>
           <h2 id="editor-title">{editing.mode === 'progress' ? 'Atualizar página' : selected ? 'Editar livro' : 'Adicionar livro'}</h2>
           {editing.mode === 'progress' ? (
             <>
@@ -185,7 +225,7 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
             <button type="button" disabled={busy} onClick={() => dialog.current?.close()}>Cancelar</button>
             <button className="primary" disabled={busy}>{busy ? 'Salvando…' : 'Salvar'}</button>
           </div>
-        </form>
+        </form>}
       </dialog>}
     </>
   )

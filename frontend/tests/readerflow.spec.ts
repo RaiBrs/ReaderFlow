@@ -17,6 +17,7 @@ interface ApiOptions {
   logoutStatus?: number
   patchDelay?: boolean
   highlightPage?: number
+  booksAfterLogin?: Book[]
 }
 
 // Cada teste tem sua própria sessão simulada. Requisições não previstas falham.
@@ -44,6 +45,7 @@ async function api(page: Page, options: ApiOptions = {}) {
         return route.fulfill({ status: 401, json: { detail: 'Unauthorized' } })
       }
       authenticated = true
+      if (options.booksAfterLogin) books = options.booksAfterLogin
       token = 'after-login'
       return route.fulfill({ status: 204 })
     }
@@ -64,6 +66,10 @@ async function api(page: Page, options: ApiOptions = {}) {
       return route.fulfill({ status: 201, json: created })
     }
     const target = books.find(book => path === '/api/books/' + book.id)
+    if (target && method === 'DELETE') {
+      books = books.filter(book => book.id !== target.id)
+      return route.fulfill({ status: 204 })
+    }
     if (target && method === 'PATCH') {
       const { title, author, totalPages } = request.postDataJSON()
       if (options.highlightPage && totalPages < options.highlightPage) {
@@ -177,6 +183,79 @@ test('conflito com destaque mantém o livro anterior e permite corrigir o total'
   await page.getByLabel('Total de páginas').fill('800')
   await page.getByRole('button', { name: 'Salvar' }).click()
   await expect(page.getByRole('heading', { name: 'Nova edição' })).toBeVisible()
+})
+
+test('confirma exclusão com aviso sobre destaques e permite cancelar por teclado ou botão', async ({ page }) => {
+  const writes = await api(page)
+  await page.goto('/')
+  const open = page.getByRole('button', { name: 'Excluir livro ' + reading.title })
+  const dialog = page.getByRole('dialog', { name: 'Excluir livro?' })
+  await open.click()
+  await expect(dialog).toContainText(reading.title)
+  await expect(dialog).toContainText('todos os seus destaques')
+  await expect(dialog.getByText('Cancelar')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await open.click()
+  await dialog.getByText('Cancelar').click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('listitem')).toHaveCount(1)
+  expect(writes).toHaveLength(0)
+})
+
+test('exclui apenas o livro confirmado e atualiza as duas listagens', async ({ page }) => {
+  const writes = await api(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Excluir livro ' + reading.title }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Excluir livro' }).click()
+  await expect(page.getByRole('status')).toContainText('Livro excluído')
+  expect(writes).toEqual([{ method: 'DELETE', path: '/api/books/book-1', body: null, csrf: 'before-login' }])
+  await expect(page.getByText('0 livros em andamento')).toBeVisible()
+  await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
+  await expect(page.getByRole('listitem')).toHaveCount(1)
+  await expect(page.getByRole('listitem')).toContainText(completed.title)
+  await page.getByRole('button', { name: 'Excluir livro ' + completed.title }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Excluir livro' }).click()
+  await expect(page.getByText('Adicione seu primeiro livro para começar.')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('Adicione seu primeiro livro para começar.')).toBeVisible()
+})
+
+test('falha de exclusão preserva o livro e permite tentar novamente', async ({ page }) => {
+  await api(page)
+  await page.route('**/api/books/book-1', route => route.fulfill({
+    status: 404, json: { detail: 'Livro não encontrado.' },
+  }), { times: 1 })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Excluir livro ' + reading.title }).click()
+  const confirm = page.getByRole('dialog').getByRole('button', { name: 'Excluir livro' })
+  await confirm.click()
+  await expect(page.getByRole('alert')).toHaveText('Livro não encontrado.')
+  await expect(page.locator('article h2')).toHaveText(reading.title)
+  await confirm.click()
+  await expect(page.getByRole('status')).toContainText('Livro excluído')
+})
+
+test('sessão expirada ao excluir limpa a biblioteca antes do próximo login', async ({ page }) => {
+  await api(page, { books: [reading], booksAfterLogin: [completed] })
+  await page.route('**/api/books/book-1', route => route.fulfill({ status: 401 }))
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Excluir livro ' + reading.title }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Excluir livro' }).click()
+  await expect(page.getByText('Sua sessão expirou. Entre novamente.')).toBeVisible()
+  await expect(page.getByText(reading.title)).toHaveCount(0)
+  await credentials(page, 'correct-password')
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click()
+  await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
+  await expect(page.getByRole('listitem')).toHaveCount(1)
+  await expect(page.getByRole('listitem')).toContainText(completed.title)
+})
+
+test('recusa listagem com IDs repetidos antes de oferecer exclusão', async ({ page }) => {
+  await api(page, { books: [reading, { ...completed, id: reading.id }] })
+  await page.goto('/')
+  await expect(page.getByRole('alert')).toHaveText('Lista de livros inválida.')
+  await expect(page.getByRole('article')).toHaveCount(0)
 })
 
 async function credentials(page: Page, password = 'correct-password') {

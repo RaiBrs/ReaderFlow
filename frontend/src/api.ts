@@ -80,8 +80,17 @@ export async function logout() {
 
 export async function listBooks() {
   const data = await request('/books')
-  if (!Array.isArray(data) || !data.every(isBook)) throw new Error('Lista de livros inválida.')
+  if (!Array.isArray(data) || !data.every(isBook)
+    || data.some(book => !book.id.trim() || !book.title.trim())
+    || new Set(data.map(book => book.id)).size !== data.length) {
+    throw new Error('Lista de livros inválida.')
+  }
   return data
+}
+
+export async function deleteBook(id: string) {
+  const result = await write('/books/' + encodeURIComponent(id), undefined, 'DELETE')
+  if (result !== undefined) throw new Error('A API não confirmou a exclusão.')
 }
 
 export async function addBook(title: string, author: string, totalPages: number) {

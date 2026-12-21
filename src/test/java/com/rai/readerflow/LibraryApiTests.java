@@ -95,6 +95,29 @@ class LibraryApiTests {
     }
 
     @Test
+    void listsAndDeletesOnlyTheAuthenticatedReadersCopy() throws Exception {
+        Client first = registerAndLogin();
+        Client second = registerAndLogin();
+        String firstBook = createBook(first, "Mesmo título", 100);
+        String secondBook = createBook(second, "Mesmo título", 200);
+
+        mvc.perform(get(BOOKS)).andExpect(status().isUnauthorized());
+        mvc.perform(delete(firstBook).session(first.session())).andExpect(status().isForbidden());
+        mvc.perform(request(delete(firstBook), second)).andExpect(status().isNotFound());
+        mvc.perform(request(get(BOOKS), first)).andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].totalPages").value(100));
+
+        mvc.perform(request(delete(firstBook), first)).andExpect(status().isNoContent());
+        mvc.perform(request(delete(firstBook), first)).andExpect(status().isNotFound());
+        mvc.perform(request(get(BOOKS), first)).andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(0)));
+        mvc.perform(request(get(BOOKS), second)).andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].id").value(secondBook.substring(BOOKS.length() + 1)));
+    }
+
+    @Test
     void isolatesAccountsAndChecksHighlightBelongsToTheBookInThePath() throws Exception {
         Client owner = registerAndLogin();
         Client stranger = registerAndLogin();
