@@ -1,19 +1,34 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { addBook, errorMessage, logout, SessionExpired, updatePage, type Book } from './api'
+import {
+  addBook,
+  errorMessage,
+  logout,
+  SessionExpired,
+  updateBook,
+  updatePage,
+  type Book,
+} from './api'
 import { Brand } from './Brand'
 
 const number = new Intl.NumberFormat('pt-BR')
 
-function BookCard({ book, onEdit }: { book: Book, onEdit: () => void }) {
+type Editor = { mode: 'new' } | { mode: 'details' | 'progress', book: Book }
+
+function BookCard({ book, onEdit }: { book: Book, onEdit: (editor: Editor) => void }) {
   return (
     <article>
       <div className="identity">
         <h2>{book.title}</h2>
         {book.author && <p>{book.author}</p>}
       </div>
-      <button className="outline" onClick={onEdit} aria-label={'Atualizar página de ' + book.title}>
-        Atualizar página
-      </button>
+      <div className="book-actions">
+        <button onClick={() => onEdit({ mode: 'details', book })} aria-label={'Editar livro ' + book.title}>
+          Editar livro
+        </button>
+        <button className="outline" onClick={() => onEdit({ mode: 'progress', book })} aria-label={'Atualizar página de ' + book.title}>
+          Atualizar página
+        </button>
+      </div>
       <div className="progress">
         <div className="page">
           <span>Página {number.format(book.currentPage)} de {number.format(book.totalPages)}</span>
@@ -34,8 +49,8 @@ interface ShelfProps {
 export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
   const [books, setBooks] = useState(initialBooks)
   const [library, setLibrary] = useState(false)
-  const [editing, setEditing] = useState<Book | 'new' | null>(null)
-  const selected = editing === 'new' ? null : editing
+  const [editing, setEditing] = useState<Editor | null>(null)
+  const selected = editing?.mode === 'details' ? editing.book : null
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -47,29 +62,40 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
     if (editing) dialog.current?.showModal()
   }, [editing])
 
-  function openEditor(book: Book | 'new') {
-    setEditing(book)
+  function openEditor(editor: Editor) {
+    setEditing(editor)
     setError('')
     setNotice('')
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (!editing || busy) return
     const form = event.currentTarget
     const data = new FormData(form)
     setBusy(true)
     setError('')
     try {
-      if (selected) {
-        const updated = await updatePage(selected.id, Number(data.get('currentPage')))
-        setBooks(current => current.map(book => book.id === updated.id ? updated : book))
-        const moved = !library && updated.status !== 'LENDO'
-        setNotice(moved ? updated.title + ' está na Biblioteca.' : 'Página atualizada.')
+      let saved: Book
+      if (editing.mode === 'progress') {
+        saved = await updatePage(editing.book.id, Number(data.get('currentPage')))
       } else {
-        const created = await addBook(String(data.get('title')).trim(),
-          String(data.get('author')).trim(), Number(data.get('totalPages')))
-        setBooks(current => [created, ...current])
+        const title = String(data.get('title')).trim()
+        const author = String(data.get('author')).trim()
+        const totalPages = Number(data.get('totalPages'))
+        saved = editing.mode === 'new'
+          ? await addBook(title, author, totalPages)
+          : await updateBook(editing.book.id, title, author, totalPages)
+      }
+      if (editing.mode === 'new') {
+        setBooks(current => [saved, ...current])
         setNotice('Livro adicionado. Atualize a página para iniciar a leitura.')
+      } else {
+        // Alterar o total também pode mudar o status calculado pela API.
+        setBooks(current => current.map(book => book.id === saved.id ? saved : book))
+        const moved = !library && saved.status !== 'LENDO'
+        const success = editing.mode === 'details' ? 'Livro atualizado.' : 'Página atualizada.'
+        setNotice(moved ? saved.title + ' está na Biblioteca.' : success)
       }
       dialog.current?.close()
     } catch (error) {
@@ -117,12 +143,12 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
             <h1>{library ? 'Biblioteca' : 'Em leitura'}</h1>
             <p>{count} {library ? 'na biblioteca' : 'em andamento'}</p>
           </div>
-          {library && <button className="primary" onClick={() => openEditor('new')}>Adicionar livro</button>}
+          {library && <button className="primary" onClick={() => openEditor({ mode: 'new' })}>Adicionar livro</button>}
         </div>
         <div role="status">{notice}</div>
         {error && !editing && <p role="alert">{error}</p>}
         <div className="list">
-          {visible.map(book => <BookCard key={book.id} book={book} onEdit={() => openEditor(book)} />)}
+          {visible.map(book => <BookCard key={book.id} book={book} onEdit={openEditor} />)}
           {!visible.length && (
             <div className="empty">
               <p>{books.length ? 'Atualize a página de um livro para começar a leitura.' : 'Adicione seu primeiro livro para começar.'}</p>
@@ -135,20 +161,23 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
         onClose={() => { setEditing(null); setError('') }}
         onCancel={event => { if (busy) event.preventDefault() }}>
         <form onSubmit={save}>
-          <h2 id="editor-title">{selected ? 'Atualizar página' : 'Adicionar livro'}</h2>
-          {selected ? (
+          <h2 id="editor-title">{editing.mode === 'progress' ? 'Atualizar página' : selected ? 'Editar livro' : 'Adicionar livro'}</h2>
+          {editing.mode === 'progress' ? (
             <>
-              <p>{selected.title}</p>
-              <label>Página atual (0 a {number.format(selected.totalPages)})
+              <p>{editing.book.title}</p>
+              <label>Página atual (0 a {number.format(editing.book.totalPages)})
                 <input name="currentPage" type="number" inputMode="numeric" required
-                  defaultValue={selected.currentPage} min="0" max={selected.totalPages} />
+                  defaultValue={editing.book.currentPage} min="0" max={editing.book.totalPages} />
               </label>
             </>
           ) : (
             <>
-              <label>Título<input name="title" required pattern=".*\S.*" /></label>
-              <label>Autor (opcional)<input name="author" /></label>
-              <label>Total de páginas<input name="totalPages" type="number" inputMode="numeric" min="1" required /></label>
+              <label>Título<input name="title" defaultValue={selected?.title} required pattern=".*\S.*" /></label>
+              <label>Autor (opcional)<input name="author" defaultValue={selected?.author ?? ''} /></label>
+              <label>Total de páginas
+                <input name="totalPages" type="number" inputMode="numeric" required
+                  defaultValue={selected?.totalPages} min={Math.max(1, selected?.currentPage ?? 0)} max={2147483647} />
+              </label>
             </>
           )}
           {error && <p role="alert">{error}</p>}

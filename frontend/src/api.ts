@@ -95,3 +95,9 @@ export async function updatePage(id: string, currentPage: number) {
   if (!isBook(book)) throw new Error('A API retornou um livro inválido.')
   return book
 }
+
+export async function updateBook(id: string, title: string, author: string, totalPages: number) {
+  const book = await write('/books/' + encodeURIComponent(id), { title, author: author || null, totalPages }, 'PATCH')
+  if (!isBook(book)) throw new Error('A API retornou um livro inválido.')
+  return book
+}

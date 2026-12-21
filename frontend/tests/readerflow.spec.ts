@@ -16,6 +16,7 @@ interface ApiOptions {
   patchStatus?: number
   logoutStatus?: number
   patchDelay?: boolean
+  highlightPage?: number
 }
 
 // Cada teste tem sua própria sessão simulada. Requisições não previstas falham.
@@ -62,6 +63,21 @@ async function api(page: Page, options: ApiOptions = {}) {
       books = [...books, created]
       return route.fulfill({ status: 201, json: created })
     }
+    const target = books.find(book => path === '/api/books/' + book.id)
+    if (target && method === 'PATCH') {
+      const { title, author, totalPages } = request.postDataJSON()
+      if (options.highlightPage && totalPages < options.highlightPage) {
+        return route.fulfill({ status: 409, json: { detail: 'Há um destaque acima do novo total de páginas.' } })
+      }
+      const updated: Book = {
+        ...target, title, author, totalPages,
+        remainingPages: totalPages - target.currentPage,
+        progressPercent: Math.floor(100 * target.currentPage / totalPages),
+        status: target.currentPage === totalPages ? 'CONCLUIDO' : target.currentPage ? 'LENDO' : 'QUERO_LER',
+      }
+      books = books.map(book => book.id === target.id ? updated : book)
+      return route.fulfill({ json: updated })
+    }
     if (path === '/api/books/book-1/progress' && method === 'PATCH') {
       if (options.patchDelay) await new Promise(resolve => setTimeout(resolve, 250))
       if (options.patchStatus) {
@@ -80,6 +96,88 @@ async function api(page: Page, options: ApiOptions = {}) {
   })
   return writes
 }
+
+test('edita os três campos e exibe o progresso retornado pela API', async ({ page }) => {
+  const writes = await api(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Editar livro ' + reading.title }).click()
+  await expect(page.getByLabel('Título')).toHaveValue(reading.title)
+  await expect(page.getByLabel('Autor')).toHaveValue('Alexandre Dumas')
+  await expect(page.getByLabel('Total de páginas')).toHaveValue('1000')
+  await page.getByLabel('Título').fill('  Monte Cristo  ')
+  await page.getByLabel('Autor').fill(' A. Dumas ')
+  await page.getByLabel('Total de páginas').fill('900')
+  await page.getByRole('button', { name: 'Salvar' }).click()
+  await expect(page.getByRole('status')).toHaveText('Livro atualizado.')
+  expect(writes).toEqual([{
+    method: 'PATCH', path: '/api/books/book-1', csrf: 'before-login',
+    body: { title: 'Monte Cristo', author: 'A. Dumas', totalPages: 900 },
+  }])
+  await expect(page.getByRole('heading', { name: 'Monte Cristo' })).toBeVisible()
+  await expect(page.getByText('A. Dumas')).toBeVisible()
+  await expect(page.getByText('Página 342 de 900')).toBeVisible()
+  await expect(page.getByText('38%')).toBeVisible()
+  await expect(page.getByText('558 páginas restantes')).toBeVisible()
+})
+
+test('remove autor, conclui pelo total e retoma a leitura pela Biblioteca', async ({ page }) => {
+  const writes = await api(page)
+  await page.goto('/')
+  const edit = page.getByRole('button', { name: 'Editar livro ' + reading.title })
+  await edit.click()
+  await page.getByLabel('Autor').fill(' ')
+  await page.getByLabel('Total de páginas').fill('342')
+  await page.getByRole('button', { name: 'Salvar' }).click()
+  await expect(page.getByRole('status')).toContainText('está na Biblioteca')
+  expect(writes[0].body).toEqual({ title: reading.title, author: null, totalPages: 342 })
+  await expect(edit).toHaveCount(0)
+  await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
+  await edit.click()
+  await expect(page.getByLabel('Autor')).toHaveValue('')
+  await page.getByLabel('Total de páginas').fill('684')
+  await page.getByRole('button', { name: 'Salvar' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Em leitura' }).click()
+  await expect(page.getByText('50%')).toBeVisible()
+})
+
+test('bloqueia título vazio e totais inválidos e descarta a edição com Escape', async ({ page }) => {
+  const writes = await api(page)
+  await page.goto('/')
+  const edit = page.getByRole('button', { name: 'Editar livro ' + reading.title })
+  await edit.click()
+  const save = page.getByRole('button', { name: 'Salvar' })
+  await page.getByLabel('Título').fill('   ')
+  await save.click()
+  await expect(page.getByLabel('Título')).toBeFocused()
+  await page.getByLabel('Título').fill('Rascunho')
+  for (const total of ['', '341', '500.5', '2147483648']) {
+    await page.getByLabel('Total de páginas').fill(total)
+    await save.click()
+    await expect(page.getByLabel('Total de páginas')).toBeFocused()
+  }
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await edit.click()
+  await expect(page.getByLabel('Título')).toHaveValue(reading.title)
+  expect(writes).toHaveLength(0)
+})
+
+test('conflito com destaque mantém o livro anterior e permite corrigir o total', async ({ page }) => {
+  await api(page, { highlightPage: 800 })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Editar livro ' + reading.title }).click()
+  await page.getByLabel('Título').fill('Nova edição')
+  await page.getByLabel('Total de páginas').fill('799')
+  await page.getByRole('button', { name: 'Salvar' }).click()
+  await expect(page.getByRole('alert')).toHaveText('Há um destaque acima do novo total de páginas.')
+  await expect(page.locator('article h2')).toHaveText(reading.title)
+  await expect(page.getByLabel('Título')).toHaveValue('Nova edição')
+  await expect(page.getByLabel('Total de páginas')).toHaveValue('799')
+  await page.getByLabel('Total de páginas').fill('800')
+  await page.getByRole('button', { name: 'Salvar' }).click()
+  await expect(page.getByRole('heading', { name: 'Nova edição' })).toBeVisible()
+})
 
 async function credentials(page: Page, password = 'correct-password') {
   await page.getByLabel('E-mail').fill('reader@example.com')

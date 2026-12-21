@@ -120,6 +120,7 @@ article {
   align-items: center;
 }
 .identity p { margin-top: 4px; }
+.book-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .progress { grid-column: 1 / -1; gap: 9px; }
 .page { font-weight: 500; line-height: 22px; gap: 8px; }
 .page strong { color: var(--accent); }
@@ -148,6 +149,6 @@ dialog::backdrop { background: rgb(0 0 0 / 65%); }
   main, .access { margin-block: 36px; }
   input { font-size: 16px; }
   article { grid-template-columns: minmax(0, 1fr); padding: 18px; }
-  article button { grid-row: 3; }
+  .book-actions { grid-row: 3; }
   h2 { font-size: 20px; line-height: 26px; }
 }
