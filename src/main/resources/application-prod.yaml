@@ -1,0 +1,16 @@
+server:
+  servlet:
+    session:
+      cookie:
+        secure: true
+
+spring:
+  mail:
+    properties:
+      "[mail.smtp.starttls.enable]": true
+      "[mail.smtp.starttls.required]": true
+
+readerflow:
+  verification:
+    public-url: "${READERFLOW_PUBLIC_URL}"
+    from: "${READERFLOW_MAIL_FROM}"

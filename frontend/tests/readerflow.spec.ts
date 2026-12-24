@@ -38,7 +38,14 @@ async function api(page: Page, options: ApiOptions = {}) {
       writes.push({ method, path, body: request.postDataJSON(), csrf: request.headers()['x-csrf-token'] })
       if (request.headers()['x-csrf-token'] !== token) return route.fulfill({ status: 403 })
     }
-    if (path === '/api/auth/register') return route.fulfill({ status: 201, json: { id: 'user-1' } })
+    if (path === '/api/auth/register') return route.fulfill({ status: 202 })
+    if (path === '/api/auth/verify-email') {
+      const body = request.postDataJSON()
+      if (body.token !== 'test-confirmation') {
+        return route.fulfill({ status: 400, json: { detail: 'Link de confirmação inválido ou expirado.' } })
+      }
+      return route.fulfill({ status: 204 })
+    }
     if (path === '/api/auth/login') {
       const body = request.postDataJSON()
       if (body.password !== 'correct-password') {
@@ -359,19 +366,46 @@ test('login inválido preserva o formulário e permite tentar novamente', async 
   expect(writes.map(write => write.csrf)).toEqual(['before-login', 'before-login'])
 })
 
-test('cadastro seguido de login e logout usa o novo token CSRF', async ({ page }) => {
+test('cadastro por e-mail, confirmação, login e logout usam o token CSRF da sessão', async ({ page }) => {
   const writes = await api(page, { authenticated: false, books: [] })
   await page.goto('/')
   await page.getByRole('button', { name: 'Criar conta', exact: true }).click()
-  await credentials(page)
+  await page.getByLabel('E-mail').fill('reader@example.com')
+  await expect(page.getByLabel('Senha')).toHaveCount(0)
   await page.getByRole('button', { name: 'Criar conta', exact: true }).click()
+  await expect(page.getByRole('status')).toContainText('você receberá um link')
+  expect(writes.map(write => write.body)).toEqual([{ email: 'reader@example.com' }])
+  await page.goto('/#confirmar-email=test-confirmation')
+  await page.reload()
+  await page.getByLabel('Senha').fill('curta')
+  await page.getByRole('button', { name: 'Confirmar e-mail' }).click()
+  await expect(page.getByLabel('Senha')).toBeFocused()
+  expect(writes).toHaveLength(1)
+  await page.getByLabel('Senha').fill('correct-password')
+  await page.getByRole('button', { name: 'Confirmar e-mail' }).click()
+  await expect(page.getByRole('status')).toContainText('E-mail confirmado')
+  expect(new URL(page.url()).hash).toBe('')
+  await credentials(page)
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click()
   await expect(page.getByText('Adicione seu primeiro livro para começar.')).toBeVisible()
   await page.getByRole('button', { name: 'Sair', exact: true }).click()
   await expect(page.getByLabel('Senha')).toBeVisible()
   expect(writes.map(write => [write.path, write.csrf])).toEqual([
-    ['/api/auth/register', 'before-login'], ['/api/auth/login', 'before-login'],
+    ['/api/auth/register', 'before-login'], ['/api/auth/verify-email', 'before-login'], ['/api/auth/login', 'before-login'],
     ['/api/auth/logout', 'after-login'],
   ])
+})
+
+test('exibe o limite de tentativas no login sem descartar os campos', async ({ page }) => {
+  await api(page, { authenticated: false })
+  await page.route('**/api/auth/login', route => route.fulfill({
+    status: 429, json: { detail: 'Muitas tentativas. Aguarde 15 minutos e tente novamente.' },
+  }))
+  await page.goto('/')
+  await credentials(page)
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('Muitas tentativas')
+  await expect(page.getByLabel('E-mail')).toHaveValue('reader@example.com')
 })
 
 test('biblioteca vazia permite adicionar livro sem autor', async ({ page }) => {

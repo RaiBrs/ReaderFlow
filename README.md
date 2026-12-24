@@ -16,7 +16,7 @@
 
 | Área | Funcionalidades |
 | --- | --- |
-| **Conta** | Cadastro, login e logout por sessão. |
+| **Conta** | Cadastro com confirmação por e-mail, login e logout por sessão. |
 | **Biblioteca** | Cadastro, consulta, edição e exclusão com confirmação. A grade usa duas colunas quando há espaço e uma em telas estreitas. |
 | **Progresso** | Atualização da página atual, com percentual, páginas restantes e status calculados pela API. |
 | **Destaques** | Cadastro, consulta, edição e exclusão de páginas marcadas, anotações e citações, inclusive em livros concluídos. |
@@ -53,7 +53,7 @@ Abra o endereço local exibido pelo Vite. O servidor de desenvolvimento encaminh
 
 ### Percurso de uso
 
-1. Use **Criar conta** e adicione um livro na **Biblioteca**. Clique no título para abrir os detalhes e atualizar a página. O livro aparece em **Em leitura** enquanto a página atual estiver entre a primeira e a penúltima.
+1. Use **Criar conta** e informe seu e-mail. Abra o link recebido em até 30 minutos, crie uma senha de 15 a 128 caracteres e entre. Na **Biblioteca**, adicione um livro e clique no título para atualizar a página. O livro aparece em **Em leitura** enquanto a página atual estiver entre a primeira e a penúltima.
 2. Em **Em leitura**, use **Atualizar página** ou **Destaques** no cartão do livro. Para editar ou excluir o livro, use as ações disponíveis na **Biblioteca**.
 3. Em **+ Novo destaque**, informe a página, escreva uma anotação ou citação, ou preencha os dois campos.
 4. Nos detalhes do livro, abra **Mapa de conexões**. Selecione um cartão na galeria ou use **+ Novo mapa** para criar um. Use **Renomear** para editar o nome de um mapa existente.
@@ -64,10 +64,19 @@ Os mapas e as ligações são privados e ficam no PostgreSQL. Excluir um destaqu
 ## Sessão e CSRF
 
 1. **Obtenha um token.** Chame `GET /api/auth/csrf` e guarde o cookie de sessão. A resposta JSON traz `headerName` e `token`.
-2. **Cadastre-se e entre.** Envie o cookie e o cabeçalho CSRF em `POST /api/auth/register` e `POST /api/auth/login`. Use `email` e `password`. O cadastro aceita também `name`.
-3. **Use a sessão autenticada.** Após o login, use o cookie atualizado e busque um novo token. Envie o cookie nas rotas privadas e o cabeçalho CSRF nas operações de escrita, inclusive `POST /api/auth/logout`.
+2. **Confirme o e-mail.** Envie `email` em `POST /api/auth/register`. A resposta é `202` e a conta só é criada após `POST /api/auth/verify-email` com `token` e `password`. Se o link expirar ou o e-mail não chegar, use **Criar conta** de novo para pedir outro. Um link novo substitui o anterior.
+3. **Entre.** Envie `email` e `password` em `POST /api/auth/login`. Envie o cookie e o cabeçalho CSRF também nas duas operações de cadastro.
+4. **Use a sessão autenticada.** Após o login, use o cookie atualizado e busque um novo token. Envie o cookie nas rotas privadas e o cabeçalho CSRF nas operações de escrita, inclusive `POST /api/auth/logout`.
 
-Em ambiente publicado por HTTPS, configure `READERFLOW_SECURE_COOKIE=true`. A arquitetura prevê frontend e API na mesma origem.
+Os limites usam janelas de 15 minutos. O login permite 8 tentativas por e-mail e 50 por endereço. O cadastro permite 3 solicitações por e-mail e 10 por endereço. A confirmação permite 20 tentativas por endereço. Ao exceder um limite, a API retorna `429`. Em deploy atrás de proxy, configure o servidor para aceitar a origem do cliente apenas de proxies confiáveis. Sem essa configuração, o limite usa o endereço da conexão direta.
+
+### E-mail e produção
+
+Configure `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT` e `READERFLOW_MAIL_FROM` antes de testar novos cadastros. Se o servidor SMTP exigir autenticação, configure também `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD` e `READERFLOW_SMTP_AUTH=true`. Use um servidor SMTP de testes para inspecionar as mensagens localmente. A URL padrão dos links no desenvolvimento é `http://localhost:5173`.
+
+Em produção, ative `SPRING_PROFILES_ACTIVE=prod`, informe `READERFLOW_PUBLIC_URL` com a URL HTTPS pública do frontend e configure um servidor SMTP com STARTTLS. O perfil `prod` ativa o atributo `Secure` no cookie de sessão. Sirva o frontend e a API na mesma origem HTTPS.
+
+Contas já existentes mantêm o acesso com a senha atual, respeitado o limite de 128 caracteres no login. A confirmação por e-mail é exigida para novos cadastros.
 
 ## ✓ Testes
 

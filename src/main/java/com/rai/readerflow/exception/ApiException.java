@@ -18,6 +18,14 @@ public class ApiException extends RuntimeException {
         return new ApiException(HttpStatus.BAD_REQUEST, message);
     }
 
+    public static ApiException tooManyAttempts() {
+        return new ApiException(HttpStatus.TOO_MANY_REQUESTS, "Muitas tentativas. Aguarde 15 minutos e tente novamente.");
+    }
+
+    public static ApiException verificationUnavailable() {
+        return new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "O envio de e-mail está indisponível. Tente novamente mais tarde.");
+    }
+
     public static ApiException conflict(String message) {
         return new ApiException(HttpStatus.CONFLICT, message);
     }

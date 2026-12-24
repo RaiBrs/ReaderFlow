@@ -1,6 +1,7 @@
 package com.rai.readerflow.controller;
 
 import com.rai.readerflow.dto.AuthData;
+import com.rai.readerflow.service.AuthRateLimiter;
 import com.rai.readerflow.service.UserService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -24,13 +25,16 @@ public class AuthController {
     private final AuthenticationManager authenticationManager;
     private final SessionAuthenticationStrategy sessions;
     private final SecurityContextRepository contexts;
+    private final AuthRateLimiter rateLimiter;
 
     public AuthController(UserService users, AuthenticationManager authenticationManager,
-                          SessionAuthenticationStrategy sessions, SecurityContextRepository contexts) {
+                          SessionAuthenticationStrategy sessions, SecurityContextRepository contexts,
+                          AuthRateLimiter rateLimiter) {
         this.users = users;
         this.authenticationManager = authenticationManager;
         this.sessions = sessions;
         this.contexts = contexts;
+        this.rateLimiter = rateLimiter;
     }
 
     @GetMapping("/csrf")
@@ -39,14 +43,23 @@ public class AuthController {
     }
 
     @PostMapping("/register")
-    @ResponseStatus(HttpStatus.CREATED)
-    AuthData.UserResponse register(@Valid @RequestBody AuthData.Register input) {
-        return users.register(input);
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    void register(@Valid @RequestBody AuthData.Register input, HttpServletRequest request) {
+        rateLimiter.register(request.getRemoteAddr(), input.email());
+        users.requestRegistration(input);
+    }
+
+    @PostMapping("/verify-email")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void verifyEmail(@Valid @RequestBody AuthData.Verify input, HttpServletRequest request) {
+        rateLimiter.verify(request.getRemoteAddr());
+        users.confirmRegistration(input);
     }
 
     @PostMapping("/login")
     ResponseEntity<Void> login(@Valid @RequestBody AuthData.Login input,
                                HttpServletRequest request, HttpServletResponse response) {
+        rateLimiter.login(request.getRemoteAddr(), input.email());
         Authentication authentication = authenticationManager.authenticate(
                 UsernamePasswordAuthenticationToken.unauthenticated(input.email(), input.password()));
 
