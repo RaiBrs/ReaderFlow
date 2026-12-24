@@ -37,6 +37,16 @@ function pageLabel(item: Highlight) {
   return item.page === null ? 'Sem página' : 'Pág. ' + item.page
 }
 
+function compareHighlights(first: Highlight, second: Highlight) {
+  const firstPage = first.page ?? Number.MAX_SAFE_INTEGER
+  const secondPage = second.page ?? Number.MAX_SAFE_INTEGER
+  return firstPage - secondPage || first.id.localeCompare(second.id)
+}
+
+function normalizeSearch(text: string) {
+  return text.trim().normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase('pt-BR')
+}
+
 type HighlightEditor = { mode: 'new' } | { mode: 'edit' | 'delete', item: Highlight }
 
 export function BookHighlights({ book, onBack, onExit, onOpenMap, onProgress, notice: progressNotice }: {
@@ -53,7 +63,14 @@ export function BookHighlights({ book, onBack, onExit, onOpenMap, onProgress, no
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [query, setQuery] = useState('')
   const dialog = useRef<HTMLDialogElement>(null)
+  const search = normalizeSearch(query)
+  const pageMatch = /^(?:(?:pag\.?|pagina)\s*)?(\d+)$/.exec(search)
+  const visible = (data ?? []).filter(item => {
+    const matchesPage = pageMatch && item.page === Number(pageMatch[1])
+    return matchesPage || normalizeSearch(item.content ?? '').includes(search)
+  }).sort(compareHighlights)
 
   useEffect(() => {
     if (editor) dialog.current?.showModal()
@@ -84,8 +101,7 @@ export function BookHighlights({ book, onBack, onExit, onOpenMap, onProgress, no
         setNotice('Destaque excluído.')
       } else {
         const saved = await saveHighlight(book.id, { page, content }, editor.mode === 'edit' ? editor.item.id : undefined)
-        setData(current => [...(current ?? []).filter(item => item.id !== saved.id), saved]
-          .sort((first, second) => (first.page ?? Infinity) - (second.page ?? Infinity)))
+        setData(current => [...(current ?? []).filter(item => item.id !== saved.id), saved])
         setNotice('Destaque salvo.')
       }
       dialog.current?.close()
@@ -121,8 +137,15 @@ export function BookHighlights({ book, onBack, onExit, onOpenMap, onProgress, no
         <p role="status">{notice}</p>
         {!data && <LoadStatus error={loadError} retry={retry} />}
         {data?.length === 0 && <div className="empty"><p>Marque uma página ou guarde uma ideia deste livro.</p></div>}
-        {!!data?.length && <ul className="list books">
-          {data.map(item => <li key={item.id} className="highlight-row">
+        {!!data?.length && <label className="book-highlight-search">
+          Buscar neste livro
+          <input type="search" placeholder="Texto ou página" value={query} onChange={event => setQuery(event.target.value)} />
+        </label>}
+        {!!data?.length && visible.length === 0 && (
+          <p role="status">Nenhum destaque encontrado. <button onClick={() => setQuery('')}>Limpar busca</button></p>
+        )}
+        {visible.length > 0 && <ul className="list books" aria-label="Destaques do livro">
+          {visible.map(item => <li key={item.id} className="highlight-row">
             <div><strong className="highlight-page">{pageLabel(item)}</strong><p className="highlight-text">{item.content ?? 'Página marcada'}</p></div>
             <div className="highlight-actions">
               <button onClick={() => open({ mode: 'edit', item })}>Editar</button>

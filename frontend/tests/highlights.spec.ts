@@ -1,6 +1,79 @@
 import { expect, test } from '@playwright/test'
 import type { Book, Highlight, HighlightLink } from '../src/api'
 
+test('salva, edita e reencontra texto e página nos detalhes do livro', async ({ page }) => {
+  const book: Book = {
+    id: 'physical', title: 'O Conde de Monte Cristo', author: 'Alexandre Dumas', totalPages: 200,
+    currentPage: 60, progressPercent: 30, remainingPages: 140, status: 'LENDO',
+  }
+  const notes: Highlight[] = [
+    { id: 'text-only', page: null, content: 'Nota sem página' },
+    { id: 'later', page: 142, content: 'A chegada' },
+    { id: 'a-existing', page: 42, content: 'Primeira passagem' },
+  ]
+  const endpoint = '/api/books/physical/highlights'
+  let reads = 0
+  await page.route('**/api/**', async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    const method = request.method()
+    if (path === '/api/books') return route.fulfill({ json: [book] })
+    if (path === '/api/auth/csrf') return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'reader' } })
+    if (path === endpoint && method === 'GET') {
+      reads++
+      return route.fulfill({ json: notes })
+    }
+    expect(request.headers()['x-csrf-token']).toBe('reader')
+    if (path === endpoint && method === 'POST') {
+      expect(request.postDataJSON()).toEqual({ page: 42, content: 'Uma ideia sobre solidão' })
+      const note = { id: 'b-saved', page: 42, content: 'Uma ideia sobre solidão' }
+      notes.unshift(note)
+      return route.fulfill({ status: 201, json: note })
+    }
+    if (path === endpoint + '/b-saved' && method === 'PATCH') {
+      expect(request.postDataJSON()).toEqual({ page: 42, content: 'Solidão e memória' })
+      const updated = { id: 'b-saved', page: 42, content: 'Solidão e memória' }
+      notes[0] = updated
+      return route.fulfill({ json: updated })
+    }
+    throw new Error('Requisição inesperada ' + method + ' ' + path)
+  })
+
+  await page.goto('/')
+  const openBook = page.getByRole('button', { name: 'Destaques de ' + book.title })
+  await openBook.click()
+  const list = page.getByRole('list', { name: 'Destaques do livro' })
+  const rows = list.getByRole('listitem')
+  await expect(rows).toHaveText([/Primeira passagem/, /A chegada/, /Nota sem página/])
+  const search = page.getByRole('searchbox', { name: 'Buscar neste livro' })
+  await page.getByRole('button', { name: 'Novo destaque' }).click()
+  await page.getByLabel('Página (1 a 200)').fill('42')
+  await page.getByLabel('Anotação ou citação').fill('Uma ideia sobre solidão')
+  await page.getByRole('button', { name: 'Salvar destaque' }).click()
+  await expect(rows).toHaveText([/Primeira passagem/, /Uma ideia sobre solidão/, /A chegada/, /Nota sem página/])
+  await search.fill('pagina 42')
+  await expect(rows).toHaveText([/Primeira passagem/, /Uma ideia sobre solidão/])
+  await rows.filter({ hasText: 'Uma ideia sobre solidão' }).getByRole('button', { name: 'Editar' }).click()
+  await expect(page.getByLabel('Página (1 a 200)')).toHaveValue('42')
+  await expect(page.getByLabel('Anotação ou citação')).toHaveValue('Uma ideia sobre solidão')
+  await page.getByLabel('Anotação ou citação').fill('Solidão e memória')
+  await page.getByRole('button', { name: 'Salvar destaque' }).click()
+  await expect(rows).toHaveText([/Primeira passagem/, /Solidão e memória/])
+  await search.fill('MEMORIA')
+  await expect(rows).toHaveText([/Solidão e memória/])
+  await expect(page.getByRole('heading', { name: book.title, exact: true })).toBeVisible()
+  expect(reads).toBe(1)
+
+  await search.fill('sem correspondência')
+  await expect(page.getByText('Nenhum destaque encontrado.')).toBeVisible()
+  await page.getByRole('button', { name: 'Limpar busca' }).click()
+  await expect(rows).toHaveText([/Primeira passagem/, /Solidão e memória/, /A chegada/, /Nota sem página/])
+  await page.getByRole('button', { name: 'Voltar', exact: false }).click()
+  await openBook.click()
+  await expect(rows).toHaveText([/Primeira passagem/, /Solidão e memória/, /A chegada/, /Nota sem página/])
+  expect(reads).toBe(2)
+})
+
 test('registra uma página, conecta ideias entre livros e revisita o mapa', async ({ page }) => {
   const first: Book = {
     id: 'first', title: 'Monte Cristo', author: 'Alexandre Dumas', totalPages: 100,
