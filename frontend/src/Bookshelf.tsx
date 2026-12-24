@@ -10,28 +10,23 @@ import {
   type Book,
 } from './api'
 import { Brand } from './Brand'
+import { BookHighlights, HighlightMaps } from './Highlights'
 
 const number = new Intl.NumberFormat('pt-BR')
 
 type Editor = { mode: 'new' } | { mode: 'details' | 'progress' | 'delete', book: Book }
 
-function BookCard({ book, onEdit }: { book: Book, onEdit: (editor: Editor) => void }) {
+function BookCard({ book, library, onEdit, onOpen }: {
+  book: Book
+  library: boolean
+  onEdit: (editor: Editor) => void
+  onOpen: () => void
+}) {
   return (
     <article>
       <div className="identity">
-        <h2>{book.title}</h2>
+        <h2><button className="book-title" onClick={onOpen}>{book.title}</button></h2>
         {book.author && <p>{book.author}</p>}
-      </div>
-      <div className="book-actions">
-        <button className="danger" onClick={() => onEdit({ mode: 'delete', book })} aria-label={'Excluir livro ' + book.title}>
-          Excluir
-        </button>
-        <button onClick={() => onEdit({ mode: 'details', book })} aria-label={'Editar livro ' + book.title}>
-          Editar livro
-        </button>
-        <button className="outline" onClick={() => onEdit({ mode: 'progress', book })} aria-label={'Atualizar página de ' + book.title}>
-          Atualizar página
-        </button>
       </div>
       <div className="progress">
         <div className="page">
@@ -40,6 +35,17 @@ function BookCard({ book, onEdit }: { book: Book, onEdit: (editor: Editor) => vo
         </div>
         <progress aria-label={'Leitura de ' + book.title} value={book.currentPage} max={book.totalPages} />
         <p>{number.format(book.remainingPages)} {book.remainingPages === 1 ? 'página restante' : 'páginas restantes'}</p>
+      </div>
+      <div className="book-actions">
+        {library ? <>
+          <button onClick={() => onEdit({ mode: 'details', book })} aria-label={'Editar livro ' + book.title}>Editar livro</button>
+          <button className="danger" onClick={() => onEdit({ mode: 'delete', book })} aria-label={'Excluir livro ' + book.title}>Excluir</button>
+        </> : <>
+          <button onClick={onOpen} aria-label={'Destaques de ' + book.title}>Destaques</button>
+          <button className="outline" onClick={() => onEdit({ mode: 'progress', book })} aria-label={'Atualizar página de ' + book.title}>
+            Atualizar página
+          </button>
+        </>}
       </div>
     </article>
   )
@@ -53,6 +59,9 @@ interface ShelfProps {
 export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
   const [books, setBooks] = useState(initialBooks)
   const [library, setLibrary] = useState(false)
+  const [showMap, setShowMap] = useState(false)
+  const [openedId, setOpenedId] = useState<string | null>(null)
+  const openedBook = books.find(book => book.id === openedId)
   const [editing, setEditing] = useState<Editor | null>(null)
   const selected = editing?.mode === 'details' ? editing.book : null
   const [busy, setBusy] = useState(false)
@@ -144,6 +153,8 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
 
   function showLibrary(showAll: boolean) {
     setLibrary(showAll)
+    setOpenedId(null)
+    setShowMap(false)
     setNotice('')
     setError('')
   }
@@ -160,7 +171,12 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
           <button className="logout" disabled={busy} onClick={signOut}>Sair</button>
         </div>
       </header>
-      <main>
+      {showMap ? <HighlightMaps bookId={openedId} onExit={onExit} onBack={() => setShowMap(false)}
+          openBook={id => { setOpenedId(id); setShowMap(false) }} />
+        : openedBook ? <BookHighlights key={openedBook.id} book={openedBook} onBack={() => setOpenedId(null)}
+          onExit={onExit} onOpenMap={() => setShowMap(true)} notice={notice}
+          onProgress={() => openEditor({ mode: 'progress', book: openedBook })} />
+        : <main>
         <div className="heading">
           <div>
             <h1 ref={heading} tabIndex={-1}>{library ? 'Biblioteca' : 'Em leitura'}</h1>
@@ -171,16 +187,17 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
         <div role="status">{notice}</div>
         {error && !editing && <p role="alert">{error}</p>}
         {visible.length > 0 ? (
-            <ul className="list books" aria-label={library ? 'Livros da biblioteca' : 'Livros em leitura'}>
-              {visible.map(book => <li key={book.id}><BookCard book={book} onEdit={openEditor} /></li>)}
+            <ul className={library ? 'list books library-grid' : 'list books'} aria-label={library ? 'Livros da biblioteca' : 'Livros em leitura'}>
+              {visible.map(book => <li key={book.id}><BookCard book={book} library={library}
+                onEdit={openEditor} onOpen={() => { setNotice(''); setOpenedId(book.id) }} /></li>)}
             </ul>
         ) : (
             <div className="empty">
-              <p>{books.length ? 'Atualize a página de um livro para começar a leitura.' : 'Adicione seu primeiro livro para começar.'}</p>
+              <p>{books.length ? 'Abra um livro da Biblioteca para atualizar a página e começar a leitura.' : 'Adicione seu primeiro livro para começar.'}</p>
               {!library && <button className="outline" onClick={() => showLibrary(true)}>Abrir biblioteca</button>}
             </div>
         )}
-      </main>
+      </main>}
       {editing && <dialog ref={dialog} aria-labelledby="editor-title"
         aria-describedby={editing.mode === 'delete' ? 'delete-warning' : undefined}
         onClose={() => { setEditing(null); setError('') }}

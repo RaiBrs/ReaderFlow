@@ -103,9 +103,71 @@ async function api(page: Page, options: ApiOptions = {}) {
   return writes
 }
 
+test('separa as ações e organiza a Biblioteca em uma grade responsiva', async ({ page }) => {
+  const notStarted: Book = { ...reading, currentPage: 0, remainingPages: 1000, progressPercent: 0, status: 'QUERO_LER' }
+  await api(page, { books: [
+    notStarted, completed, { ...reading, id: 'third', title: 'Terceiro livro' },
+    { ...completed, id: 'fourth', title: 'Quarto livro' },
+  ] })
+  await page.route('**/api/books/book-1/highlights', route => route.fulfill({ json: [] }))
+  await page.goto('/')
+  const readingList = page.getByRole('list', { name: 'Livros em leitura' })
+  await expect(readingList.getByRole('button', { name: /^Destaques de/ })).toHaveCount(1)
+  await expect(readingList.getByRole('button', { name: /^Atualizar página/ })).toHaveCount(1)
+  await expect(readingList.getByRole('button', { name: /Editar livro|Excluir livro/ })).toHaveCount(0)
+  await expect(page.getByRole('navigation', { name: 'Leituras' }).getByRole('button')).toHaveCount(2)
+  await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
+  const libraryList = page.getByRole('list', { name: 'Livros da biblioteca' })
+  await expect(libraryList.getByRole('button', { name: /^Editar livro/ })).toHaveCount(4)
+  await expect(libraryList.getByRole('button', { name: /^Excluir livro/ })).toHaveCount(4)
+  await expect(libraryList.getByRole('button', { name: /^Atualizar página/ })).toHaveCount(0)
+  const [first, second, third] = await libraryList.getByRole('listitem').evaluateAll(items =>
+    items.map(item => ({ x: item.getBoundingClientRect().x, y: item.getBoundingClientRect().y })))
+  if (page.viewportSize()!.width > 600) {
+    expect(second.y).toBe(first.y)
+    expect(second.x).toBeGreaterThan(first.x)
+    expect(third.x).toBe(first.x)
+  } else {
+    expect(second.x).toBe(first.x)
+    expect(second.y).toBeGreaterThan(first.y)
+  }
+  await libraryList.getByRole('button', { name: reading.title, exact: true }).click()
+  await page.getByRole('button', { name: 'Atualizar página', exact: true }).click()
+  await page.getByLabel('Página atual').fill('1')
+  await page.getByRole('button', { name: 'Salvar', exact: true }).click()
+  await expect(page.getByText('Página atualizada.', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Em leitura', exact: true }).click()
+  await expect(page.getByRole('heading', { name: reading.title })).toBeVisible()
+})
+
+test('alinha cartões vizinhos quando só um título ocupa mais linhas', async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 800 })
+  await api(page, { books: [
+    { ...reading, title: 'Os Irmãos Karamazov', author: 'Fiódor Dostoiévski' },
+    { ...completed, title: 'O Conde de Monte Cristo e o retorno de Edmond Dantès', author: 'Alexandre Dumas' },
+  ] })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
+  const cards = page.getByRole('list', { name: 'Livros da biblioteca' }).getByRole('article')
+  await expect(cards).toHaveCount(2)
+  await page.evaluate(() => document.fonts.ready)
+  const [first, second] = await cards.evaluateAll(elements => elements.map(card => ({
+    width: card.getBoundingClientRect().width,
+    height: card.getBoundingClientRect().height,
+    lines: ['.identity p', '.page', 'progress', '.book-actions'].map(selector =>
+      card.querySelector(selector)!.getBoundingClientRect().top),
+    titleTextHeight: card.querySelector('h2 button')!.getBoundingClientRect().height,
+  })))
+  expect(second.titleTextHeight).toBeGreaterThan(first.titleTextHeight)
+  expect(first.width).toBe(second.width)
+  expect(first.height).toBe(second.height)
+  expect(first.lines).toEqual(second.lines)
+})
+
 test('edita os três campos e exibe o progresso retornado pela API', async ({ page }) => {
   const writes = await api(page)
   await page.goto('/')
+  await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
   await page.getByRole('button', { name: 'Editar livro ' + reading.title }).click()
   await expect(page.getByLabel('Título')).toHaveValue(reading.title)
   await expect(page.getByLabel('Autor')).toHaveValue('Alexandre Dumas')
@@ -129,14 +191,17 @@ test('edita os três campos e exibe o progresso retornado pela API', async ({ pa
 test('remove autor, conclui pelo total e retoma a leitura pela Biblioteca', async ({ page }) => {
   const writes = await api(page)
   await page.goto('/')
+  await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
   const edit = page.getByRole('button', { name: 'Editar livro ' + reading.title })
   await edit.click()
   await page.getByLabel('Autor').fill(' ')
   await page.getByLabel('Total de páginas').fill('342')
   await page.getByRole('button', { name: 'Salvar' }).click()
-  await expect(page.getByRole('status')).toContainText('está na Biblioteca')
+  await expect(page.getByRole('status')).toHaveText('Livro atualizado.')
   expect(writes[0].body).toEqual({ title: reading.title, author: null, totalPages: 342 })
+  await page.getByRole('button', { name: 'Em leitura', exact: true }).click()
   await expect(edit).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: reading.title })).toHaveCount(0)
   await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
   await edit.click()
   await expect(page.getByLabel('Autor')).toHaveValue('')
@@ -150,6 +215,7 @@ test('remove autor, conclui pelo total e retoma a leitura pela Biblioteca', asyn
 test('bloqueia título vazio e totais inválidos e descarta a edição com Escape', async ({ page }) => {
   const writes = await api(page)
   await page.goto('/')
+  await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
   const edit = page.getByRole('button', { name: 'Editar livro ' + reading.title })
   await edit.click()
   const save = page.getByRole('button', { name: 'Salvar' })
@@ -172,12 +238,13 @@ test('bloqueia título vazio e totais inválidos e descarta a edição com Escap
 test('conflito com destaque mantém o livro anterior e permite corrigir o total', async ({ page }) => {
   await api(page, { highlightPage: 800 })
   await page.goto('/')
+  await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
   await page.getByRole('button', { name: 'Editar livro ' + reading.title }).click()
   await page.getByLabel('Título').fill('Nova edição')
   await page.getByLabel('Total de páginas').fill('799')
   await page.getByRole('button', { name: 'Salvar' }).click()
   await expect(page.getByRole('alert')).toHaveText('Há um destaque acima do novo total de páginas.')
-  await expect(page.locator('article h2')).toHaveText(reading.title)
+  await expect(page.locator('article h2').first()).toHaveText(reading.title)
   await expect(page.getByLabel('Título')).toHaveValue('Nova edição')
   await expect(page.getByLabel('Total de páginas')).toHaveValue('799')
   await page.getByLabel('Total de páginas').fill('800')
@@ -188,6 +255,7 @@ test('conflito com destaque mantém o livro anterior e permite corrigir o total'
 test('confirma exclusão com aviso sobre destaques e permite cancelar por teclado ou botão', async ({ page }) => {
   const writes = await api(page)
   await page.goto('/')
+  await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
   const open = page.getByRole('button', { name: 'Excluir livro ' + reading.title })
   const dialog = page.getByRole('dialog', { name: 'Excluir livro?' })
   await open.click()
@@ -199,17 +267,19 @@ test('confirma exclusão com aviso sobre destaques e permite cancelar por teclad
   await open.click()
   await dialog.getByText('Cancelar').click()
   await expect(dialog).toHaveCount(0)
-  await expect(page.getByRole('listitem')).toHaveCount(1)
+  await expect(page.getByRole('listitem')).toHaveCount(2)
   expect(writes).toHaveLength(0)
 })
 
 test('exclui apenas o livro confirmado e atualiza as duas listagens', async ({ page }) => {
   const writes = await api(page)
   await page.goto('/')
+  await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
   await page.getByRole('button', { name: 'Excluir livro ' + reading.title }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Excluir livro' }).click()
   await expect(page.getByRole('status')).toContainText('Livro excluído')
   expect(writes).toEqual([{ method: 'DELETE', path: '/api/books/book-1', body: null, csrf: 'before-login' }])
+  await page.getByRole('button', { name: 'Em leitura', exact: true }).click()
   await expect(page.getByText('0 livros em andamento')).toBeVisible()
   await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
   await expect(page.getByRole('listitem')).toHaveCount(1)
@@ -227,11 +297,12 @@ test('falha de exclusão preserva o livro e permite tentar novamente', async ({ 
     status: 404, json: { detail: 'Livro não encontrado.' },
   }), { times: 1 })
   await page.goto('/')
+  await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
   await page.getByRole('button', { name: 'Excluir livro ' + reading.title }).click()
   const confirm = page.getByRole('dialog').getByRole('button', { name: 'Excluir livro' })
   await confirm.click()
   await expect(page.getByRole('alert')).toHaveText('Livro não encontrado.')
-  await expect(page.locator('article h2')).toHaveText(reading.title)
+  await expect(page.locator('article h2').first()).toHaveText(reading.title)
   await confirm.click()
   await expect(page.getByRole('status')).toContainText('Livro excluído')
 })
@@ -240,6 +311,7 @@ test('sessão expirada ao excluir limpa a biblioteca antes do próximo login', a
   await api(page, { books: [reading], booksAfterLogin: [completed] })
   await page.route('**/api/books/book-1', route => route.fulfill({ status: 401 }))
   await page.goto('/')
+  await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
   await page.getByRole('button', { name: 'Excluir livro ' + reading.title }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Excluir livro' }).click()
   await expect(page.getByText('Sua sessão expirou. Entre novamente.')).toBeVisible()

@@ -11,6 +11,97 @@ export interface Book {
 
 export class SessionExpired extends Error {}
 
+export interface Highlight {
+  id: string
+  page: number | null
+  content: string | null
+}
+
+export interface HighlightEntry extends Highlight {
+  bookId: string
+  bookTitle: string
+}
+
+export interface HighlightLink {
+  firstId: string
+  secondId: string
+}
+
+export interface HighlightMap {
+  id: string
+  name: string
+}
+
+function isMap(value: unknown): value is HighlightMap {
+  return isObject(value) && typeof value.id === 'string' && typeof value.name === 'string'
+}
+
+function isHighlight(value: unknown): value is Highlight {
+  return isObject(value) && typeof value.id === 'string'
+    && (value.page === null || Number.isInteger(value.page))
+    && (value.content === null || typeof value.content === 'string')
+}
+
+function isEntry(value: unknown): value is HighlightEntry {
+  return isObject(value) && typeof value.bookId === 'string'
+    && typeof value.bookTitle === 'string' && isHighlight(value)
+}
+
+function isLink(value: unknown): value is HighlightLink {
+  return isObject(value) && typeof value.firstId === 'string' && typeof value.secondId === 'string'
+}
+
+async function readList<T>(path: string, isItem: (value: unknown) => value is T) {
+  const result = await request(path)
+  if (!Array.isArray(result) || !result.every(isItem)) throw new Error('Lista de destaques inválida.')
+  return result
+}
+
+const highlightPath = (bookId: string) => '/books/' + encodeURIComponent(bookId) + '/highlights'
+
+export function listHighlights(bookId: string) {
+  return readList(highlightPath(bookId), isHighlight)
+}
+
+export function listHighlightEntries() {
+  return readList('/highlights', isEntry)
+}
+
+export function listHighlightMaps() {
+  return readList('/highlight-maps', isMap)
+}
+
+export async function saveHighlightMap(name: string, id?: string) {
+  const path = '/highlight-maps' + (id ? '/' + encodeURIComponent(id) : '')
+  const map = await write(path, { name }, id ? 'PATCH' : 'POST')
+  if (!isMap(map)) throw new Error('A API retornou um mapa inválido.')
+  return map
+}
+
+function linkPath(mapId: string) {
+  return '/highlight-maps/' + encodeURIComponent(mapId) + '/links'
+}
+
+export function listHighlightLinks(mapId: string) {
+  return readList(linkPath(mapId), isLink)
+}
+
+export async function saveHighlight(bookId: string, data: Omit<Highlight, 'id'>, id?: string) {
+  const path = highlightPath(bookId) + (id ? '/' + encodeURIComponent(id) : '')
+  const result = await write(path, data, id ? 'PATCH' : 'POST')
+  if (!isHighlight(result)) throw new Error('A API retornou um destaque inválido.')
+  return result
+}
+
+export async function deleteHighlight(bookId: string, id: string) {
+  await write(highlightPath(bookId) + '/' + encodeURIComponent(id), undefined, 'DELETE')
+}
+
+export async function changeLink(mapId: string, first: string, second: string, remove = false) {
+  const path = linkPath(mapId) + '/' + encodeURIComponent(first) + '/' + encodeURIComponent(second)
+  await write(path, undefined, remove ? 'DELETE' : 'PUT')
+}
+
 export function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : 'Não foi possível concluir a operação.'
 }

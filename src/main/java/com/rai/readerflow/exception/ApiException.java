@@ -29,4 +29,8 @@ public class ApiException extends RuntimeException {
     public static ApiException highlightNotFound() {
         return new ApiException(HttpStatus.NOT_FOUND, "Destaque não encontrado.");
     }
+
+    public static ApiException mapNotFound() {
+        return new ApiException(HttpStatus.NOT_FOUND, "Mapa não encontrado.");
+    }
 }
