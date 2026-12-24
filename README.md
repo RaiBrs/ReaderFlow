@@ -24,15 +24,17 @@
 
 ## → Executar localmente
 
-**Pré-requisitos** · Java 25, Maven e um banco PostgreSQL dedicado.
+**Pré-requisitos** · Git, Java 25, Maven, Node.js 22.12 ou superior e um banco PostgreSQL dedicado. Use PowerShell 7 para os comandos abaixo.
 
-No PowerShell, configure a conexão e inicie o backend.
+Crie o banco `ReaderFlow` no PostgreSQL com um usuário que possa aplicar as migrações. Em seguida, clone o repositório e inicie o backend.
 
 ```powershell
+git clone https://github.com/RaiBrs/ReaderFlow.git
+Set-Location ReaderFlow
 $env:DB_URL = 'jdbc:postgresql://localhost:5432/ReaderFlow'
 $env:DB_USERNAME = Read-Host 'Usuário do PostgreSQL'
 $env:DB_PASSWORD = Read-Host -MaskInput 'Senha do PostgreSQL'
-mvn spring-boot:run
+mvn.cmd spring-boot:run
 ```
 
 Use na URL o nome exato do seu banco. No IntelliJ, as mesmas variáveis podem ser definidas na configuração de execução de `ReaderflowApplication`.
@@ -45,11 +47,11 @@ Com a API em execução e o Node.js instalado, abra um segundo terminal na raiz 
 
 ```powershell
 cd frontend
-npm ci
-npm run dev
+npm.cmd ci
+npm.cmd run dev
 ```
 
-Abra o endereço local exibido pelo Vite. O servidor de desenvolvimento encaminha as chamadas de `/api` para a porta 8080. Para verificar os tipos e gerar a versão de produção, execute `npm run build` em `frontend/`.
+Abra o endereço local exibido pelo Vite, normalmente [localhost:5173](http://localhost:5173). O servidor de desenvolvimento encaminha as chamadas de `/api` para a porta 8080. Para verificar os tipos e gerar a versão de produção, execute `npm.cmd run build` em `frontend/`.
 
 ### Percurso de uso
 
@@ -74,6 +76,8 @@ Os limites usam janelas de 15 minutos. O login permite 8 tentativas por e-mail e
 
 Configure `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT` e `READERFLOW_MAIL_FROM` antes de testar novos cadastros. Se o servidor SMTP exigir autenticação, configure também `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD` e `READERFLOW_SMTP_AUTH=true`. Use um servidor SMTP de testes para inspecionar as mensagens localmente. A URL padrão dos links no desenvolvimento é `http://localhost:5173`.
 
+Com o SMTP adiado, o login continua disponível para contas existentes. Em um banco novo, as migrações criam o esquema. Para cadastrar uma conta pela interface, é preciso configurar o SMTP e receber o link.
+
 Em produção, ative `SPRING_PROFILES_ACTIVE=prod`, informe `READERFLOW_PUBLIC_URL` com a URL HTTPS pública do frontend e configure um servidor SMTP com STARTTLS. O perfil `prod` ativa o atributo `Secure` no cookie de sessão. Sirva o frontend e a API na mesma origem HTTPS.
 
 Contas já existentes mantêm o acesso com a senha atual, respeitado o limite de 128 caracteres no login. A confirmação por e-mail é exigida para novos cadastros.
@@ -83,21 +87,21 @@ Contas já existentes mantêm o acesso com a senha atual, respeitado o limite de
 Aponte as variáveis de conexão para um PostgreSQL de teste. A suíte aplica as migrações e grava contas e livros de teste.
 
 ```powershell
-mvn verify
+mvn.cmd verify
 ```
 
 A cobertura inclui autenticação, isolamento entre contas, cálculo de progresso, limites dos destaques, exclusão em cascata, renomeação e separação de ligações por mapa.
 
-Os testes unitários de serviço executam as regras com repositórios simulados. Para rodá-los sem banco, use `mvn "-Dtest=*ServiceTests" test`. Para a suíte completa, configure `DB_URL`, `DB_USERNAME` e `DB_PASSWORD` para um banco exclusivo de testes antes de executar `mvn verify`.
+Os testes unitários de serviço executam as regras com repositórios simulados. Para rodá-los sem banco, use `mvn.cmd "-Dtest=*ServiceTests" test`. Para a suíte completa, configure `DB_URL`, `DB_USERNAME` e `DB_PASSWORD` para um banco exclusivo de testes antes de executar `mvn.cmd verify`.
 
 Os testes de frontend usam Playwright com respostas HTTP controladas, em larguras desktop e mobile. O Playwright inicia e encerra um Vite exclusivo na porta 5179.
 
 ```powershell
 cd frontend
-npm ci
-npx playwright install chromium
-npm test
-npm run build
+npm.cmd ci
+npx.cmd playwright install chromium
+npm.cmd test
+npm.cmd run build
 ```
 
 Os cenários incluem login, sessão expirada, edição e exclusão de livros, acompanhamento de progresso, alinhamento da grade com títulos longos, registro de destaques e navegação, renomeação e isolamento de ligações na galeria de mapas. `npm run test:ui` abre o executor visual. A integração da API com PostgreSQL é exercitada pela suíte Java.
