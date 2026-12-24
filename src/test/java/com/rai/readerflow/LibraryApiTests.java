@@ -1,11 +1,9 @@
 package com.rai.readerflow;
 
 import com.jayway.jsonpath.JsonPath;
-import com.rai.readerflow.service.VerificationMailer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -14,7 +12,6 @@ import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -22,8 +19,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.Matchers.hasSize;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -42,9 +37,6 @@ class LibraryApiTests {
 
     @Autowired
     private JdbcClient database;
-
-    @MockitoBean
-    private VerificationMailer mailer;
 
     @Test
     void connectsOnlyOwnedHighlightsAndRemovesLinksOnCascade() throws Exception {
@@ -364,33 +356,21 @@ class LibraryApiTests {
         String email = UUID.randomUUID() + "@example.com";
         completeRegistration(anonymous, email);
         mvc.perform(json(post("/api/auth/register"), anonymous, """
-                {"email":"%s"}
-                """.formatted(email.toUpperCase(java.util.Locale.ROOT)))).andExpect(status().isAccepted())
-                .andExpect(content().string(""));
-        verify(mailer, times(1)).send(eq(email), anyString());
+                {"email":"%s","password":"outra-senha-comprida"}
+                """.formatted(email.toUpperCase(java.util.Locale.ROOT)))).andExpect(status().isConflict());
         mvc.perform(json(post("/api/auth/login"), anonymous, """
                 {"email":"%s","password":"%s"}
                 """.formatted(email, PASSWORD))).andExpect(status().isNoContent());
     }
 
     @Test
-    void emailLinkExpiresAndIsRequiredBeforeTheFirstLogin() throws Exception {
+    void registrationRejectsPasswordsOutsideTheAllowedLength() throws Exception {
         Client anonymous = csrf(null);
         String email = UUID.randomUUID() + "@example.com";
-        String token = requestRegistration(anonymous, email);
-        mvc.perform(loginRequest(anonymous, email, PASSWORD)).andExpect(status().isUnauthorized());
-        mvc.perform(verifyRequest(anonymous, token, "curta")).andExpect(status().isBadRequest());
-        mvc.perform(verifyRequest(anonymous, token, "a".repeat(129))).andExpect(status().isBadRequest());
-
-        database.sql("UPDATE email_verifications SET expires_at = CURRENT_TIMESTAMP WHERE email = :email")
-                .param("email", email).update();
-        mvc.perform(verifyRequest(anonymous, token, PASSWORD)).andExpect(status().isBadRequest());
-        String replacement = requestRegistration(anonymous, email, 2);
-        assertNotEquals(token, replacement);
-        mvc.perform(verifyRequest(anonymous, replacement, PASSWORD)).andExpect(status().isNoContent());
-        mvc.perform(verifyRequest(anonymous, replacement, PASSWORD)).andExpect(status().isBadRequest());
-        assertNull(anonymous.session().getAttribute("SPRING_SECURITY_CONTEXT"));
-        mvc.perform(loginRequest(anonymous, email, PASSWORD)).andExpect(status().isNoContent());
+        mvc.perform(registrationRequest(anonymous, email, "curta")).andExpect(status().isBadRequest());
+        mvc.perform(registrationRequest(anonymous, email, "a".repeat(129))).andExpect(status().isBadRequest());
+        assertEquals(0L, database.sql("SELECT count(*) FROM users WHERE email = :email")
+                .param("email", email).query(Long.class).single());
     }
 
     @Test
@@ -416,44 +396,27 @@ class LibraryApiTests {
         Client first = csrf(null);
         Client other = csrf(null);
         String email = UUID.randomUUID() + "@example.com";
-        for (int index = 0; index < 3; index++) {
-            mvc.perform(registrationRequest(first, email)).andExpect(status().isAccepted());
+        completeRegistration(first, email);
+        for (int index = 0; index < 2; index++) {
+            mvc.perform(registrationRequest(first, email, PASSWORD)).andExpect(status().isConflict());
         }
-        mvc.perform(registrationRequest(other, email)).andExpect(status().isTooManyRequests());
+        mvc.perform(registrationRequest(other, email, PASSWORD)).andExpect(status().isTooManyRequests());
         for (int index = 0; index < 7; index++) {
-            mvc.perform(registrationRequest(first, UUID.randomUUID() + "@example.com")).andExpect(status().isAccepted());
+            completeRegistration(first, UUID.randomUUID() + "@example.com");
         }
-        mvc.perform(registrationRequest(first, UUID.randomUUID() + "@example.com")).andExpect(status().isTooManyRequests());
-        verify(mailer, times(3)).send(eq(email), anyString());
+        mvc.perform(registrationRequest(first, UUID.randomUUID() + "@example.com", PASSWORD))
+                .andExpect(status().isTooManyRequests());
     }
 
     private void completeRegistration(Client client, String email) throws Exception {
-        String token = requestRegistration(client, email);
-        mvc.perform(verifyRequest(client, token, PASSWORD)).andExpect(status().isNoContent())
+        mvc.perform(registrationRequest(client, email, PASSWORD)).andExpect(status().isCreated())
                 .andExpect(content().string(""));
     }
 
-    private String requestRegistration(Client client, String email) throws Exception {
-        return requestRegistration(client, email, 1);
-    }
-
-    private String requestRegistration(Client client, String email, int sends) throws Exception {
-        mvc.perform(registrationRequest(client, email)).andExpect(status().isAccepted()).andExpect(content().string(""));
-        ArgumentCaptor<String> token = ArgumentCaptor.forClass(String.class);
-        verify(mailer, times(sends)).send(eq(email), token.capture());
-        return token.getValue();
-    }
-
-    private static MockHttpServletRequestBuilder registrationRequest(Client client, String email) {
+    private static MockHttpServletRequestBuilder registrationRequest(Client client, String email, String password) {
         return json(post("/api/auth/register"), client, """
-                {"email":"%s"}
-                """.formatted(email));
-    }
-
-    private static MockHttpServletRequestBuilder verifyRequest(Client client, String token, String password) {
-        return json(post("/api/auth/verify-email"), client, """
-                {"token":"%s","password":"%s"}
-                """.formatted(token, password));
+                {"email":"%s","password":"%s"}
+                """.formatted(email, password));
     }
 
     private static MockHttpServletRequestBuilder loginRequest(Client client, String email, String password) {

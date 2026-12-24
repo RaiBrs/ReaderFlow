@@ -23,10 +23,6 @@ public class AuthRateLimiter {
         requireAttempt("register-email", UserService.normalizeEmail(email), 3);
     }
 
-    public void verify(String address) {
-        requireAttempt("verify-address", address, 20);
-    }
-
     @Scheduled(fixedDelay = 3_600_000, initialDelay = 3_600_000)
     public void removeExpired() {
         attempts.removeExpired();

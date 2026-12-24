@@ -16,7 +16,7 @@
 
 | Área | Funcionalidades |
 | --- | --- |
-| **Conta** | Cadastro com confirmação por e-mail, login e logout por sessão. |
+| **Conta** | Cadastro em desenvolvimento, login e logout por sessão. O cadastro público fica fechado em produção. |
 | **Biblioteca** | Cadastro, consulta, edição e exclusão com confirmação. A grade usa duas colunas quando há espaço e uma em telas estreitas. |
 | **Progresso** | Atualização da página atual, com percentual, páginas restantes e status calculados pela API. |
 | **Destaques** | Cadastro, consulta, edição e exclusão de páginas marcadas, anotações e citações, inclusive em livros concluídos. |
@@ -55,7 +55,7 @@ Abra o endereço local exibido pelo Vite, normalmente [localhost:5173](http://lo
 
 ### Percurso de uso
 
-1. Use **Criar conta** e informe seu e-mail. Abra o link recebido em até 30 minutos, crie uma senha de 15 a 128 caracteres e entre. Na **Biblioteca**, adicione um livro e clique no título para atualizar a página. O livro aparece em **Em leitura** enquanto a página atual estiver entre a primeira e a penúltima.
+1. Em desenvolvimento, use **Criar conta** e informe seu endereço e uma senha de 15 a 128 caracteres. Em produção, entre com uma conta existente. Na **Biblioteca**, adicione um livro e clique no título para atualizar a página. O livro aparece em **Em leitura** enquanto a página atual estiver entre a primeira e a penúltima.
 2. Em **Em leitura**, use **Atualizar página** ou **Destaques** no cartão do livro. Para editar ou excluir o livro, use as ações disponíveis na **Biblioteca**.
 3. Em **+ Novo destaque**, informe a página, escreva uma anotação ou citação, ou preencha os dois campos.
 4. Nos detalhes do livro, abra **Mapa de conexões**. Selecione um cartão na galeria ou use **+ Novo mapa** para criar um. Use **Renomear** para editar o nome de um mapa existente.
@@ -66,21 +66,25 @@ Os mapas e as ligações são privados e ficam no PostgreSQL. Excluir um destaqu
 ## Sessão e CSRF
 
 1. **Obtenha um token.** Chame `GET /api/auth/csrf` e guarde o cookie de sessão. A resposta JSON traz `headerName` e `token`.
-2. **Confirme o e-mail.** Envie `email` em `POST /api/auth/register`. A resposta é `202` e a conta só é criada após `POST /api/auth/verify-email` com `token` e `password`. Se o link expirar ou o e-mail não chegar, use **Criar conta** de novo para pedir outro. Um link novo substitui o anterior.
-3. **Entre.** Envie `email` e `password` em `POST /api/auth/login`. Envie o cookie e o cabeçalho CSRF também nas duas operações de cadastro.
+2. **Cadastre-se em desenvolvimento.** Envie `email` e `password` em `POST /api/auth/register` com o cookie e o cabeçalho CSRF. O cadastro retorna `201`. Em produção, a mesma operação é rejeitada com `403` para uma requisição com CSRF válido.
+3. **Entre.** Envie `email` e `password` em `POST /api/auth/login`, com o cookie e o cabeçalho CSRF.
 4. **Use a sessão autenticada.** Após o login, use o cookie atualizado e busque um novo token. Envie o cookie nas rotas privadas e o cabeçalho CSRF nas operações de escrita, inclusive `POST /api/auth/logout`.
 
-Os limites usam janelas de 15 minutos. O login permite 8 tentativas por e-mail e 50 por endereço. O cadastro permite 3 solicitações por e-mail e 10 por endereço. A confirmação permite 20 tentativas por endereço. Ao exceder um limite, a API retorna `429`. Em deploy atrás de proxy, configure o servidor para aceitar a origem do cliente apenas de proxies confiáveis. Sem essa configuração, o limite usa o endereço da conexão direta.
+Os limites usam janelas de 15 minutos. O login permite 8 tentativas por e-mail e 50 por endereço IP. O cadastro em desenvolvimento permite 3 tentativas por e-mail e 10 por endereço IP. Ao exceder um limite, a API retorna `429`. Em deploy atrás de proxy, configure o servidor para aceitar a origem do cliente apenas de proxies confiáveis. Sem essa configuração, o limite usa o endereço da conexão direta.
 
-### E-mail e produção
+## Preparação para produção
 
-Configure `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT` e `READERFLOW_MAIL_FROM` antes de testar novos cadastros. Se o servidor SMTP exigir autenticação, configure também `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD` e `READERFLOW_SMTP_AUTH=true`. Use um servidor SMTP de testes para inspecionar as mensagens localmente. A URL padrão dos links no desenvolvimento é `http://localhost:5173`.
+O [Dockerfile](Dockerfile) gera a imagem do backend com Java 25. Construa a imagem na raiz do repositório.
 
-Com o SMTP adiado, o login continua disponível para contas existentes. Em um banco novo, as migrações criam o esquema. Para cadastrar uma conta pela interface, é preciso configurar o SMTP e receber o link.
+```powershell
+docker build --tag readerflow-api:local .
+```
 
-Em produção, ative `SPRING_PROFILES_ACTIVE=prod`, informe `READERFLOW_PUBLIC_URL` com a URL HTTPS pública do frontend e configure um servidor SMTP com STARTTLS. O perfil `prod` ativa o atributo `Secure` no cookie de sessão. Sirva o frontend e a API na mesma origem HTTPS.
+No host do backend, configure `DB_URL`, `DB_USERNAME` e `DB_PASSWORD` para um PostgreSQL dedicado. Use a URL JDBC com TLS conforme o provedor. O Flyway aplica as migrações na inicialização. O container usa o perfil `prod` por padrão e escuta em `PORT`, com 8080 como padrão.
 
-Contas já existentes mantêm o acesso com a senha atual, respeitado o limite de 128 caracteres no login. A confirmação por e-mail é exigida para novos cadastros.
+Na Vercel, configure a raiz do projeto como `frontend` e defina `READERFLOW_API_ORIGIN` com a origem HTTPS do backend, como `https://api.exemplo.com`. O [rewrite](frontend/vercel.mjs) preserva o caminho `/api` e a origem do site no navegador. As credenciais do PostgreSQL ficam no host do backend.
+
+O perfil `prod` mantém o cookie de sessão com `Secure`, `HttpOnly` e `SameSite=Lax`. Uma instalação com banco vazio precisa de uma conta provisionada administrativamente antes do primeiro login. O cadastro público permanece fechado.
 
 ## ✓ Testes
 

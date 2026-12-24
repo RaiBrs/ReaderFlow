@@ -3,8 +3,6 @@ package com.rai.readerflow.repository;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
-import java.util.Optional;
-
 @Repository
 public class AuthProtectionRepository {
     private final JdbcClient jdbc;
@@ -27,23 +25,7 @@ public class AuthProtectionRepository {
                 """).param("scope", scope).param("subject", subject).param("limit", limit).update() == 1;
     }
 
-    public void storeVerification(String email, String tokenHash) {
-        jdbc.sql("""
-                INSERT INTO email_verifications (email, token_hash, expires_at)
-                VALUES (:email, :token, CURRENT_TIMESTAMP + INTERVAL '30 minutes')
-                ON CONFLICT (email) DO UPDATE SET token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at
-                """).param("email", email).param("token", tokenHash).update();
-    }
-
-    public Optional<String> consumeVerification(String tokenHash) {
-        return jdbc.sql("""
-                DELETE FROM email_verifications WHERE token_hash = :token AND expires_at > CURRENT_TIMESTAMP
-                RETURNING email
-                """).param("token", tokenHash).query(String.class).optional();
-    }
-
     public void removeExpired() {
         jdbc.sql("DELETE FROM auth_attempts WHERE window_expires_at <= CURRENT_TIMESTAMP").update();
-        jdbc.sql("DELETE FROM email_verifications WHERE expires_at <= CURRENT_TIMESTAMP").update();
     }
 }

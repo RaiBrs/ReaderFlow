@@ -9,20 +9,8 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: validate
-  mail:
-    properties:
-      "[mail.smtp.auth]": "${READERFLOW_SMTP_AUTH:false}"
-      "[mail.smtp.connectiontimeout]": 5000
-      "[mail.smtp.timeout]": 5000
-      "[mail.smtp.writetimeout]": 5000
-      "[mail.smtp.ssl.checkserveridentity]": true
-
-readerflow:
-  verification:
-    public-url: "${READERFLOW_PUBLIC_URL:http://localhost:5173}"
-    from: "${READERFLOW_MAIL_FROM:}"
-
 server:
+  port: ${PORT:8080}
   error:
     include-message: never
     include-stacktrace: never

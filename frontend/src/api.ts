@@ -132,7 +132,7 @@ async function request(path: string, options: RequestInit = {}): Promise<unknown
   }
   if (response.status === 403) throw new Error('A sessão mudou. Recarregue a página.')
   if (response.status >= 500) throw new Error('Serviço indisponível. Tente novamente em instantes.')
-  if (response.status === 204 || response.status === 202) return
+  if (response.status === 204 || (path === '/auth/register' && response.status === 201)) return
 
   const data: unknown = await response.json().catch(() => {
     throw new Error('A API retornou uma resposta inválida.')
@@ -161,12 +161,8 @@ export async function login(email: string, password: string) {
   await write('/auth/login', { email, password })
 }
 
-export async function register(email: string) {
-  await write('/auth/register', { email })
-}
-
-export async function verifyEmail(token: string, password: string) {
-  await write('/auth/verify-email', { token, password })
+export async function register(email: string, password: string) {
+  await write('/auth/register', { email, password })
 }
 
 export async function logout() {

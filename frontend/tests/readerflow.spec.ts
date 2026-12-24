@@ -38,14 +38,7 @@ async function api(page: Page, options: ApiOptions = {}) {
       writes.push({ method, path, body: request.postDataJSON(), csrf: request.headers()['x-csrf-token'] })
       if (request.headers()['x-csrf-token'] !== token) return route.fulfill({ status: 403 })
     }
-    if (path === '/api/auth/register') return route.fulfill({ status: 202 })
-    if (path === '/api/auth/verify-email') {
-      const body = request.postDataJSON()
-      if (body.token !== 'test-confirmation') {
-        return route.fulfill({ status: 400, json: { detail: 'Link de confirmação inválido ou expirado.' } })
-      }
-      return route.fulfill({ status: 204 })
-    }
+    if (path === '/api/auth/register') return route.fulfill({ status: 201 })
     if (path === '/api/auth/login') {
       const body = request.postDataJSON()
       if (body.password !== 'correct-password') {
@@ -366,32 +359,21 @@ test('login inválido preserva o formulário e permite tentar novamente', async 
   expect(writes.map(write => write.csrf)).toEqual(['before-login', 'before-login'])
 })
 
-test('cadastro por e-mail, confirmação, login e logout usam o token CSRF da sessão', async ({ page }) => {
+test('cadastro local valida a senha e usa CSRF no cadastro, login e logout', async ({ page }) => {
   const writes = await api(page, { authenticated: false, books: [] })
   await page.goto('/')
   await page.getByRole('button', { name: 'Criar conta', exact: true }).click()
-  await page.getByLabel('E-mail').fill('reader@example.com')
-  await expect(page.getByLabel('Senha')).toHaveCount(0)
+  await credentials(page, 'curta')
   await page.getByRole('button', { name: 'Criar conta', exact: true }).click()
-  await expect(page.getByRole('status')).toContainText('você receberá um link')
-  expect(writes.map(write => write.body)).toEqual([{ email: 'reader@example.com' }])
-  await page.goto('/#confirmar-email=test-confirmation')
-  await page.reload()
-  await page.getByLabel('Senha').fill('curta')
-  await page.getByRole('button', { name: 'Confirmar e-mail' }).click()
   await expect(page.getByLabel('Senha')).toBeFocused()
-  expect(writes).toHaveLength(1)
+  expect(writes).toHaveLength(0)
   await page.getByLabel('Senha').fill('correct-password')
-  await page.getByRole('button', { name: 'Confirmar e-mail' }).click()
-  await expect(page.getByRole('status')).toContainText('E-mail confirmado')
-  expect(new URL(page.url()).hash).toBe('')
-  await credentials(page)
-  await page.getByRole('button', { name: 'Entrar', exact: true }).click()
+  await page.getByRole('button', { name: 'Criar conta', exact: true }).click()
   await expect(page.getByText('Adicione seu primeiro livro para começar.')).toBeVisible()
   await page.getByRole('button', { name: 'Sair', exact: true }).click()
   await expect(page.getByLabel('Senha')).toBeVisible()
   expect(writes.map(write => [write.path, write.csrf])).toEqual([
-    ['/api/auth/register', 'before-login'], ['/api/auth/verify-email', 'before-login'], ['/api/auth/login', 'before-login'],
+    ['/api/auth/register', 'before-login'], ['/api/auth/login', 'before-login'],
     ['/api/auth/logout', 'after-login'],
   ])
 })
