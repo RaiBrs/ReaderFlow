@@ -82,7 +82,7 @@ docker build --tag readerflow-api:local .
 
 No host do backend, configure `DB_URL`, `DB_USERNAME` e `DB_PASSWORD` para um PostgreSQL dedicado. Use a URL JDBC com TLS conforme o provedor. O Flyway aplica as migrações na inicialização. O container usa o perfil `prod` por padrão e escuta em `PORT`, com 8080 como padrão.
 
-Na Vercel, configure a raiz do projeto como `frontend` e defina `READERFLOW_API_ORIGIN` com a origem HTTPS do backend, como `https://api.exemplo.com`. O [rewrite](frontend/vercel.mjs) preserva o caminho `/api` e a origem do site no navegador. As credenciais do PostgreSQL ficam no host do backend.
+Na Vercel, configure a raiz do projeto como `frontend`. O [rewrite](frontend/vercel.json) encaminha `/api` para `https://readerflow-api.onrender.com`, preservando o caminho e a origem do site no navegador. O endereço é público; as credenciais do PostgreSQL ficam somente no host do backend. Se o endereço do backend mudar, atualize o destino nesse arquivo.
 
 O perfil `prod` mantém o cookie de sessão com `Secure`, `HttpOnly` e `SameSite=Lax`. Uma instalação com banco vazio precisa de uma conta provisionada administrativamente antes do primeiro login. O cadastro público permanece fechado.
 
