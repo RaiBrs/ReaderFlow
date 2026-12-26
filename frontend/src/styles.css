@@ -81,6 +81,64 @@ nav [aria-pressed="true"]::after {
 }
 
 main { max-width: 880px; margin-block: 62px; }
+.dashboard-header button { min-height: 44px; }
+.dashboard-header .bar { padding-block: 10px; }
+@media (max-width: 900px) {
+  .dashboard-header .brand { width: 100%; }
+  .dashboard-header nav { justify-content: flex-start; }
+  .logout { text-align: right; }
+}
+
+@media (min-width: 901px) {
+  .dashboard {
+    display: grid;
+    grid-template-columns: clamp(220px, 21vw, 260px) minmax(0, 1fr);
+    max-width: 1280px;
+    margin-inline: auto;
+  }
+  .dashboard-header {
+    position: sticky;
+    top: 0;
+    align-self: start;
+    height: 100dvh;
+    overflow-y: auto;
+    border-bottom: 0;
+    border-right: 1px solid #303030;
+  }
+  .dashboard-header .bar {
+    width: 100%;
+    min-height: 100%;
+    padding: 40px 20px 24px;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    flex-wrap: nowrap;
+    gap: 40px;
+  }
+  .dashboard-header .brand { padding-inline: 12px; }
+  .dashboard-header nav {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .dashboard-header button {
+    width: 100%;
+    padding-inline: 16px;
+    border-radius: 9px;
+    font-size: 15px;
+    text-align: left;
+  }
+  .dashboard-header button:hover { background: #1b1b1b; }
+  .dashboard-header nav [aria-pressed="true"] { background: #25211f; }
+  .dashboard-header nav [aria-pressed="true"]::after {
+    inset: 12px auto 12px 0;
+    width: 3px;
+    height: auto;
+    border-radius: 2px;
+  }
+  .dashboard-header .logout { margin-top: auto; }
+  .dashboard > main { width: calc(100% - 80px); margin-block: 48px; }
+}
 .access { max-width: 420px; margin-top: 68px; }
 .access h1 { font-size: clamp(36px, 6vw, 46px); line-height: 1.065; margin-bottom: 27px; }
 form, label, .list, .progress, .empty { display: grid; gap: 16px; }
@@ -237,8 +295,8 @@ dialog::backdrop { background: rgb(0 0 0 / 65%); }
 
 @media (max-width: 720px) {
   .bar { min-height: 64px; padding-block: 10px; }
-  nav { order: 1; width: 100%; justify-content: flex-start; gap: clamp(12px, 6vw, 30px); }
-  .logout { text-align: right; }
+  nav { gap: clamp(12px, 6vw, 30px); }
+  .highlights nav { width: 100%; justify-content: flex-start; }
   main, .access { margin-block: 36px; }
   input { font-size: 16px; }
   article { grid-template-columns: minmax(0, 1fr); padding: 18px; }

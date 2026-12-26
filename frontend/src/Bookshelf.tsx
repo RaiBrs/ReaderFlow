@@ -152,6 +152,8 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
   }
 
   function showLibrary(showAll: boolean) {
+    // Ao voltar de um livro ou mapa, a lista começa no topo da página.
+    window.scrollTo(0, 0)
     setLibrary(showAll)
     setOpenedId(null)
     setShowMap(false)
@@ -160,8 +162,8 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
   }
 
   return (
-    <>
-      <header>
+    <div className="dashboard">
+      <header className="dashboard-header">
         <div className="bar">
           <Brand />
           <nav aria-label="Leituras">
@@ -244,6 +246,6 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
           </div>
         </form>}
       </dialog>}
-    </>
+    </div>
   )
 }
