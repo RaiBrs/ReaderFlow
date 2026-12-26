@@ -408,6 +408,51 @@ class LibraryApiTests {
                 .andExpect(status().isTooManyRequests());
     }
 
+    @Test
+    void rejectsOversizedBookFieldsThroughTheApiWithoutChangingStoredData() throws Exception {
+        Client reader = registerAndLogin();
+        String title = "T".repeat(300);
+        String author = "A".repeat(200);
+        String book = mvc.perform(json(post(BOOKS), reader,
+                        "{\"title\":\"%s\",\"author\":\"%s\",\"totalPages\":100}".formatted(title, author)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getHeader("Location");
+        for (String field : new String[]{"title", "author"}) {
+            String tooLong = "X".repeat(field.equals("title") ? 301 : 201);
+            String createBody = field.equals("title")
+                    ? "{\"title\":\"%s\",\"totalPages\":100}".formatted(tooLong)
+                    : "{\"title\":\"Livro\",\"totalPages\":100,\"author\":\"%s\"}".formatted(tooLong);
+            mvc.perform(json(post(BOOKS), reader,
+                            createBody))
+                    .andExpect(status().isBadRequest());
+            mvc.perform(json(patch(book), reader, "{\"%s\":\"%s\"}".formatted(field, tooLong)))
+                    .andExpect(status().isBadRequest());
+        }
+        mvc.perform(request(get(BOOKS), reader)).andExpect(jsonPath("$", hasSize(1)));
+        mvc.perform(request(get(book), reader)).andExpect(jsonPath("$.title").value(title))
+                .andExpect(jsonPath("$.author").value(author));
+    }
+
+    @Test
+    void rejectsOversizedHighlightContentThroughTheApiWithoutChangingStoredData() throws Exception {
+        Client reader = registerAndLogin();
+        String book = createBook(reader, "Livro", 100);
+        String highlights = book + "/highlights";
+        String content = "A".repeat(10_000);
+        String created = mvc.perform(json(post(highlights), reader,
+                        "{\"content\":\"%s\"}".formatted(content)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String highlight = highlights + "/" + JsonPath.read(created, "$.id");
+        mvc.perform(json(post(highlights), reader,
+                        "{\"page\":42,\"content\":\"%s\"}".formatted(content + "A")))
+                .andExpect(status().isBadRequest());
+        mvc.perform(json(patch(highlight), reader,
+                        "{\"page\":50,\"content\":\"%s\"}".formatted(content + "A")))
+                .andExpect(status().isBadRequest());
+        mvc.perform(request(get(highlights), reader)).andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].content").value(content))
+                .andExpect(jsonPath("$[0].page").isEmpty());
+    }
+
     private void completeRegistration(Client client, String email) throws Exception {
         mvc.perform(registrationRequest(client, email, PASSWORD)).andExpect(status().isCreated())
                 .andExpect(content().string(""));

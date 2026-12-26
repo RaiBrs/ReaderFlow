@@ -79,4 +79,29 @@ class HighlightServiceTests {
         verify(highlights, never()).findByIdAndBookId(any(), any());
         verify(highlights, never()).delete(any());
     }
+
+    @Test
+    void acceptsMaximumContentOnCreateAndUpdate() {
+        String content = "A".repeat(10_000);
+        assertEquals(content, service.create(owner, bookId, null, content).content());
+        Highlight highlight = new Highlight(bookId, 42, "Original");
+        when(highlights.findByIdAndBookId(highlightId, bookId)).thenReturn(Optional.of(highlight));
+        assertEquals(content, service.update(owner, bookId, highlightId,
+                new HighlightData.Patch(false, null, true, content)).content());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"A", " "})
+    void rejectsOversizedContentEvenWithAValidPageAndPreservesTheHighlight(String character) {
+        String content = character.repeat(10_001);
+        var error = assertThrows(ApiException.class, () -> service.create(owner, bookId, 42, content));
+        assertEquals(400, error.status().value());
+        verify(highlights, never()).save(any());
+        Highlight highlight = new Highlight(bookId, 42, "Original");
+        when(highlights.findByIdAndBookId(highlightId, bookId)).thenReturn(Optional.of(highlight));
+        assertThrows(ApiException.class, () -> service.update(owner, bookId, highlightId,
+                new HighlightData.Patch(true, 50, true, content)));
+        assertEquals(42, highlight.page());
+        assertEquals("Original", highlight.content());
+    }
 }

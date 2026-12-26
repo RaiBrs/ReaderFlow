@@ -111,4 +111,30 @@ class BookServiceTests {
         assertThrows(ApiException.class, () -> service.updateProgress(owner, bookId, 1));
         verifyNoInteractions(highlights);
     }
+
+    @Test
+    void acceptsTitleAndAuthorAtTheirMaximumOnCreateAndUpdate() {
+        when(books.save(any(Book.class))).thenAnswer(call -> call.getArgument(0));
+        String title = "T".repeat(300);
+        String author = "A".repeat(200);
+        assertEquals(title, service.create(owner, title, author, 100).title());
+        var result = service.update(owner, bookId, new BookData.Patch(title, true, author, null));
+        assertEquals(title, result.title());
+        assertEquals(author, result.author());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void rejectsOversizedFieldsBeforeSavingOrChangingTheBook(boolean oversizedTitle) {
+        String title = oversizedTitle ? "T".repeat(301) : "Novo";
+        String author = oversizedTitle ? "Autor" : "A".repeat(201);
+        var createError = assertThrows(ApiException.class, () -> service.create(owner, title, author, 100));
+        assertEquals(400, createError.status().value());
+        verify(books, never()).save(any());
+        assertThrows(ApiException.class, () -> service.update(owner, bookId,
+                new BookData.Patch(title, true, author, 500)));
+        assertEquals("Livro", book.title());
+        assertEquals("Autor", book.author());
+        assertEquals(1000, book.totalPages());
+    }
 }

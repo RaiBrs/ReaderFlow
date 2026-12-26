@@ -69,6 +69,10 @@ public class HighlightService {
     }
 
     private static void validate(Book book, Integer page, String content) {
+        // Verifica o texto recebido antes de normalizar espaços ou alterar a entidade.
+        if (content != null && content.length() > 10_000) {
+            throw ApiException.invalid("A anotação ou citação deve ter no máximo 10000 caracteres.");
+        }
         if (page != null && (page < 1 || page > book.totalPages())) {
             throw ApiException.invalid("page deve estar entre 1 e " + book.totalPages() + ".");
         }

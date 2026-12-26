@@ -162,7 +162,7 @@ export function BookHighlights({ book, onBack, onExit, onOpenMap, onProgress, no
             <label>Página (1 a {book.totalPages})
               <input name="page" type="number" inputMode="numeric" min={1} max={book.totalPages} defaultValue={selected?.page ?? ''} />
             </label>
-            <label>Anotação ou citação<textarea name="content" rows={5} defaultValue={selected?.content ?? ''} /></label>
+            <label>Anotação ou citação<textarea name="content" rows={5} maxLength={10000} defaultValue={selected?.content ?? ''} /></label>
             <p>Preencha a página, o texto ou ambos.</p>
           </>}
           {error && <p role="alert">{error}</p>}

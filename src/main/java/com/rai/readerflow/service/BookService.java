@@ -26,6 +26,7 @@ public class BookService {
     @Transactional
     public BookData.Response create(UUID ownerId, String title, String author, int totalPages) {
         validateTitle(title);
+        validateAuthor(author);
         validateTotal(totalPages);
         Book book = new Book(ownerId, title.strip(), author, totalPages);
         return response(books.save(book));
@@ -48,6 +49,7 @@ public class BookService {
         String author = patch.authorProvided() ? patch.author() : book.author();
         int totalPages = patch.totalPages() == null ? book.totalPages() : patch.totalPages();
         validateTitle(title);
+        validateAuthor(author);
         validateTotal(totalPages);
 
         if (totalPages < book.totalPages()) {
@@ -88,6 +90,15 @@ public class BookService {
     private static void validateTitle(String title) {
         if (title == null || title.isBlank()) {
             throw ApiException.invalid("title deve conter um título.");
+        }
+        if (title.length() > 300) {
+            throw ApiException.invalid("O título deve ter no máximo 300 caracteres.");
+        }
+    }
+
+    private static void validateAuthor(String author) {
+        if (author != null && author.length() > 200) {
+            throw ApiException.invalid("O autor deve ter no máximo 200 caracteres.");
         }
     }
 

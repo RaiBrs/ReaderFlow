@@ -119,29 +119,40 @@ function isBook(value: unknown): value is Book {
 }
 
 async function request(path: string, options: RequestInit = {}): Promise<unknown> {
-  let response: Response
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 30_000)
+  const timeoutMessage = options.method && options.method !== 'GET'
+    ? 'O servidor demorou a responder. Não foi possível confirmar a operação. Atualize a página antes de tentar novamente.'
+    : 'O servidor demorou a responder. Ele pode estar iniciando. Tente novamente em instantes.'
   try {
-    response = await fetch('/api' + path, options)
-  } catch {
-    throw new Error('Falha de conexão. Verifique sua rede e tente novamente.')
-  }
+    let response: Response
+    try {
+      response = await fetch('/api' + path, { ...options, signal: controller.signal })
+    } catch {
+      throw new Error(controller.signal.aborted
+        ? timeoutMessage : 'Falha de conexão. Verifique sua rede e tente novamente.')
+    }
 
-  if (response.status === 401) {
-    if (path === '/auth/login') throw new Error('E-mail ou senha inválidos.')
-    throw new SessionExpired('Sua sessão expirou. Entre novamente.')
-  }
-  if (response.status === 403) throw new Error('A sessão mudou. Recarregue a página.')
-  if (response.status >= 500) throw new Error('Serviço indisponível. Tente novamente em instantes.')
-  if (response.status === 204 || (path === '/auth/register' && response.status === 201)) return
+    if (response.status === 401) {
+      if (path === '/auth/login') throw new Error('E-mail ou senha inválidos.')
+      throw new SessionExpired('Sua sessão expirou. Entre novamente.')
+    }
+    if (response.status === 403) throw new Error('A sessão mudou. Recarregue a página.')
+    if (response.status >= 500) throw new Error('Serviço indisponível. Tente novamente em instantes.')
+    if (response.status === 204 || (path === '/auth/register' && response.status === 201)) return
 
-  const data: unknown = await response.json().catch(() => {
-    throw new Error('A API retornou uma resposta inválida.')
-  })
-  if (!response.ok) {
-    if (isObject(data) && typeof data.detail === 'string') throw new Error(data.detail)
-    throw new Error('Não foi possível concluir a operação. Verifique os dados.')
+    const data: unknown = await response.json().catch(() => {
+      throw new Error(controller.signal.aborted ? timeoutMessage : 'A API retornou uma resposta inválida.')
+    })
+    if (!response.ok) {
+      if (isObject(data) && typeof data.detail === 'string') throw new Error(data.detail)
+      throw new Error('Não foi possível concluir a operação. Verifique os dados.')
+    }
+    return data
+  } finally {
+    // O prazo inclui a leitura do JSON, não apenas o recebimento dos cabeçalhos.
+    clearTimeout(timer)
   }
-  return data
 }
 
 async function write(path: string, body?: object, method = 'POST') {

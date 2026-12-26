@@ -74,6 +74,10 @@ Os limites usam janelas de 15 minutos. O login permite 8 tentativas por e-mail e
 
 ## Preparação para produção
 
+Título aceita até 300 caracteres, autor até 200 e anotação/citação até 10.000. O nome do mapa mantém o limite de 100. A API rejeita excessos com `400`, sem truncar o conteúdo ou aplicar a edição. O frontend também limita o preenchimento dos campos.
+
+As chamadas à API têm prazo de 30 segundos, incluindo a leitura do JSON. Se o backend estiver iniciando ou indisponível, a tela apresenta uma mensagem e permite tentar novamente. Uma gravação que exceda o prazo pode ter sido concluída no servidor: atualize os dados antes de repetir a ação.
+
 O [Dockerfile](Dockerfile) gera a imagem do backend com Java 25. Construa a imagem na raiz do repositório.
 
 ```powershell
@@ -83,6 +87,8 @@ docker build --tag readerflow-api:local .
 No host do backend, configure `DB_URL`, `DB_USERNAME` e `DB_PASSWORD` para um PostgreSQL dedicado. Use a URL JDBC com TLS conforme o provedor. O Flyway aplica as migrações na inicialização. O container usa o perfil `prod` por padrão e escuta em `PORT`, com 8080 como padrão.
 
 Na Vercel, configure a raiz do projeto como `frontend`. O [rewrite](frontend/vercel.json) encaminha `/api` para `https://readerflow-api.onrender.com`, preservando o caminho e a origem do site no navegador. O endereço é público; as credenciais do PostgreSQL ficam somente no host do backend. Se o endereço do backend mudar, atualize o destino nesse arquivo.
+
+O mesmo arquivo define `Content-Security-Policy: frame-ancestors 'none'` e `X-Frame-Options: DENY` para impedir que o site seja incorporado em frames. Esses cabeçalhos entram em vigor após publicar uma nova versão na Vercel; o servidor local do Vite não aplica essa configuração.
 
 O perfil `prod` mantém o cookie de sessão com `Secure`, `HttpOnly` e `SameSite=Lax`. Uma instalação com banco vazio precisa de uma conta provisionada administrativamente antes do primeiro login. O cadastro público permanece fechado.
 

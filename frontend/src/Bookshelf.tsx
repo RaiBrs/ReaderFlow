@@ -229,8 +229,8 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
             </>
           ) : (
             <>
-              <label>Título<input name="title" defaultValue={selected?.title} required pattern=".*\S.*" /></label>
-              <label>Autor (opcional)<input name="author" defaultValue={selected?.author ?? ''} /></label>
+              <label>Título<input name="title" defaultValue={selected?.title} required maxLength={300} pattern=".*\S.*" /></label>
+              <label>Autor (opcional)<input name="author" maxLength={200} defaultValue={selected?.author ?? ''} /></label>
               <label>Total de páginas
                 <input name="totalPages" type="number" inputMode="numeric" required
                   defaultValue={selected?.totalPages} min={Math.max(1, selected?.currentPage ?? 0)} max={2147483647} />

@@ -103,6 +103,54 @@ async function api(page: Page, options: ApiOptions = {}) {
   return writes
 }
 
+test('encerra carregamento quando a API não responde e permite tentar novamente', async ({ page }) => {
+  await page.clock.install()
+  await page.route('**/api/books', () => {})
+  await page.goto('/')
+  await expect(page.getByRole('status')).toHaveText('Carregando biblioteca…')
+  await page.clock.fastForward(30_001)
+  await expect(page.getByRole('alert')).toContainText('O servidor demorou a responder')
+  await expect(page.getByText('Carregando biblioteca…')).toHaveCount(0)
+  await page.route('**/api/books', route => route.fulfill({ status: 401 }))
+  await page.getByRole('button', { name: 'Tentar novamente' }).click()
+  await expect(page.getByRole('button', { name: 'Entrar', exact: true })).toBeVisible()
+})
+
+test('limita os campos de livro na criação e na edição', async ({ page }) => {
+  await api(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
+  await page.getByRole('button', { name: 'Adicionar livro' }).click()
+  await expect(page.getByLabel('Título', { exact: true })).toHaveAttribute('maxlength', '300')
+  await expect(page.getByLabel('Autor (opcional)')).toHaveAttribute('maxlength', '200')
+  await page.getByRole('button', { name: 'Cancelar', exact: true }).click()
+  await page.getByRole('button', { name: 'Editar livro ' + reading.title, exact: true }).click()
+  await expect(page.getByLabel('Título', { exact: true })).toHaveAttribute('maxlength', '300')
+  await expect(page.getByLabel('Autor (opcional)')).toHaveAttribute('maxlength', '200')
+})
+
+test('não repete uma gravação sem resposta e preserva o formulário após o prazo', async ({ page }) => {
+  await page.clock.install()
+  await api(page)
+  let attempts = 0
+  await page.route('**/api/books', async route => {
+    if (route.request().method() === 'POST') { attempts++; return }
+    await route.fallback()
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
+  await page.getByRole('button', { name: 'Adicionar livro' }).click()
+  await page.getByLabel('Título', { exact: true }).fill('Novo livro')
+  await page.getByLabel('Total de páginas').fill('100')
+  const sent = page.waitForRequest(request => request.url().endsWith('/api/books') && request.method() === 'POST')
+  await page.getByRole('button', { name: 'Salvar', exact: true }).click()
+  await sent
+  await page.clock.fastForward(30_001)
+  await expect(page.getByRole('alert')).toContainText('Não foi possível confirmar a operação')
+  await expect(page.getByLabel('Título', { exact: true })).toHaveValue('Novo livro')
+  expect(attempts).toBe(1)
+})
+
 test('separa as ações e organiza a Biblioteca em uma grade responsiva', async ({ page }) => {
   const notStarted: Book = { ...reading, currentPage: 0, remainingPages: 1000, progressPercent: 0, status: 'QUERO_LER' }
   await api(page, { books: [
