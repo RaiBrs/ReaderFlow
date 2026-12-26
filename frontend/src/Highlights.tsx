@@ -49,11 +49,10 @@ function normalizeSearch(text: string) {
 
 type HighlightEditor = { mode: 'new' } | { mode: 'edit' | 'delete', item: Highlight }
 
-export function BookHighlights({ book, onBack, onExit, onOpenMap, onProgress, notice: progressNotice }: {
+export function BookHighlights({ book, onBack, onExit, onProgress, notice: progressNotice }: {
   book: Book
   onBack: () => void
   onExit: Exit
-  onOpenMap: () => void
   onProgress: () => void
   notice: string
 }) {
@@ -116,7 +115,7 @@ export function BookHighlights({ book, onBack, onExit, onOpenMap, onProgress, no
   const selected = editor && editor.mode !== 'new' ? editor.item : null
   return (
     <main className="highlights">
-      <button className="back-link" onClick={onBack}>← Voltar</button>
+      <button className="back-link" autoFocus onClick={onBack}>← Voltar</button>
       <h1>{book.title}</h1>
       {book.author && <p>{book.author}</p>}
       <div className="progress">
@@ -129,10 +128,7 @@ export function BookHighlights({ book, onBack, onExit, onOpenMap, onProgress, no
       <section aria-labelledby="book-highlights-title">
         <div className="highlights-heading">
           <h2 id="book-highlights-title">Destaques</h2>
-          <div className="highlight-actions highlight-toolbar">
-            <button className="outline" onClick={onOpenMap}>Mapa de conexões</button>
-            {data && <button className="primary" onClick={() => open({ mode: 'new' })}>+ Novo destaque</button>}
-          </div>
+          {data && <button className="primary" onClick={() => open({ mode: 'new' })}>+ Novo destaque</button>}
         </div>
         <p role="status">{notice}</p>
         {!data && <LoadStatus error={loadError} retry={retry} />}
@@ -178,9 +174,9 @@ export function BookHighlights({ book, onBack, onExit, onOpenMap, onProgress, no
   )
 }
 
-type MapNavigation = { onExit: Exit, openBook: (id: string) => void, onBack: () => void, bookId: string | null }
+type MapNavigation = { onExit: Exit, openBook: (id: string) => void }
 
-export function HighlightMaps({ onExit, openBook, onBack, bookId, books, onLibrary }: MapNavigation & {
+export function HighlightMaps({ onExit, openBook, books, onLibrary }: MapNavigation & {
   books: Book[]
   onLibrary: () => void
 }) {
@@ -194,8 +190,7 @@ export function HighlightMaps({ onExit, openBook, onBack, bookId, books, onLibra
   const [error, setError] = useState('')
 
   const renaming = editor !== null && editor !== 'new' ? editor : null
-  const visibleMaps = maps?.filter(map => map.id !== renaming?.id &&
-    (!bookId || !map.bookId || map.bookId === bookId)) ?? []
+  const visibleMaps = maps?.filter(map => map.id !== renaming?.id) ?? []
 
   async function remove() {
     if (!deleting || busy) return
@@ -227,7 +222,8 @@ export function HighlightMaps({ onExit, openBook, onBack, bookId, books, onLibra
       setData(current => [...(current ?? []).filter(item => item.id !== map.id), map]
         .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')))
       setEditor(null)
-      if (!renaming) setSelected(map)
+      if (renaming) heading.current?.focus()
+      else setSelected(map)
     } catch (problem) {
       if (problem instanceof SessionExpired) onExit(problem.message)
       else setError(errorMessage(problem))
@@ -236,11 +232,13 @@ export function HighlightMaps({ onExit, openBook, onBack, bookId, books, onLibra
     }
   }
 
-  if (selected) return <HighlightLibrary key={selected.id} map={selected} bookId={selected.bookId ?? bookId}
-    onBack={() => setSelected(null)} onExit={onExit} openBook={openBook} />
+  if (selected) return <HighlightLibrary key={selected.id} map={selected}
+    onBack={() => {
+      setSelected(null)
+      requestAnimationFrame(() => heading.current?.focus())
+    }} onExit={onExit} openBook={openBook} />
 
   return <main className="highlights maps">
-    {bookId && <button className="back-link" onClick={onBack}>← Voltar ao livro</button>}
     <div className="highlights-heading">
       <h1 ref={heading} tabIndex={-1}>Mapas de conexões</h1>
       {maps && books.length > 0 && !editor && <button className="primary" onClick={() => setEditor('new')}>+ Novo mapa</button>}
@@ -249,14 +247,18 @@ export function HighlightMaps({ onExit, openBook, onBack, bookId, books, onLibra
     {editor && <form className="map-create" key={renaming?.id ?? 'new'} onSubmit={save}>
       <label>Nome do mapa<input name="name" required maxLength={100} defaultValue={renaming?.name} autoFocus /></label>
       <label>Livro principal
-        <select name="bookId" required defaultValue={renaming?.bookId ?? bookId ?? ''}>
+        <select name="bookId" required defaultValue={renaming?.bookId ?? ''}>
           <option value="">Escolha um livro</option>
           {books.map(book => <option key={book.id} value={book.id}>{book.title}</option>)}
         </select>
       </label>
       {error && <p role="alert">{error}</p>}
       <div className="actions">
-        <button type="button" disabled={busy} onClick={() => { setEditor(null); setError('') }}>Cancelar</button>
+        <button type="button" disabled={busy} onClick={() => {
+          setEditor(null)
+          setError('')
+          heading.current?.focus()
+        }}>Cancelar</button>
         <button className="primary" disabled={busy}>{busy ? 'Salvando…' : renaming ? 'Salvar alterações' : 'Criar mapa'}</button>
       </div>
     </form>}
@@ -314,7 +316,7 @@ function excerpt(item: HighlightEntry) {
   return line.length > 75 ? line.slice(0, 74) + '…' : line
 }
 
-function HighlightLibrary({ onExit, openBook, onBack, bookId, map }: MapNavigation & { map: HighlightMap }) {
+function HighlightLibrary({ onExit, openBook, onBack, map }: MapNavigation & { map: HighlightMap, onBack: () => void }) {
   const [load] = useState(() => async () => {
     const [entries, links] = await Promise.all([listHighlightEntries(), listHighlightLinks(map.id)])
     return { entries, links }
@@ -330,7 +332,7 @@ function HighlightLibrary({ onExit, openBook, onBack, bookId, map }: MapNavigati
   const linkedIds = new Set(data?.links.flatMap(link => [link.firstId, link.secondId]))
   const focused = data?.entries.find(item => item.id === focusedId)
     ?? data?.entries.find(item => linkedIds.has(item.id))
-    ?? data?.entries.find(item => item.bookId === bookId)
+    ?? data?.entries.find(item => item.bookId === map.bookId)
     ?? (map.bookId ? undefined : data?.entries[0])
   const neighborIds = focused && data ? neighborsOf(focused.id, data.links) : new Set<string>()
   const neighbors = data?.entries.filter(item => neighborIds.has(item.id)) ?? []
@@ -373,7 +375,7 @@ function HighlightLibrary({ onExit, openBook, onBack, bookId, map }: MapNavigati
 
   return (
     <main className="highlights">
-      <button className="back-link" onClick={onBack}>← Voltar aos mapas</button>
+      <button className="back-link" autoFocus onClick={onBack}>← Voltar aos mapas</button>
       <div className="highlights-heading">
         <h1>{map.name}</h1>
         <nav aria-label="Visualização dos destaques">

@@ -58,7 +58,7 @@ Abra o endereço local exibido pelo Vite, normalmente [localhost:5173](http://lo
 1. Em desenvolvimento, use **Criar conta** e informe seu endereço e uma senha de 15 a 128 caracteres. Em produção, entre com uma conta existente. Na **Biblioteca**, adicione um livro e clique no título para atualizar a página. O livro aparece em **Em leitura** enquanto a página atual estiver entre a primeira e a penúltima.
 2. Em **Em leitura**, use **Atualizar página** ou **Destaques** no cartão do livro. Para editar ou excluir o livro, use as ações disponíveis na **Biblioteca**.
 3. Em **+ Novo destaque**, informe a página, escreva uma anotação ou citação, ou preencha os dois campos.
-4. Abra **Mapas** na navegação ou **Mapa de conexões** nos detalhes do livro. Selecione um cartão ou use **+ Novo mapa**. Use **Editar** para alterar o nome ou o livro principal.
+4. Abra **Mapas** na navegação. Selecione um cartão ou use **+ Novo mapa**. Use **Editar** para alterar o nome ou o livro principal.
 5. Use **Lista** para buscar destaques da sua biblioteca e selecionar uma ideia. Escolha **Conectar a outro destaque** para criar uma ligação no mapa aberto. Em **Mapa**, clique numa ideia ligada para mudar o foco. É possível usar o mesmo destaque em vários mapas.
 
 Na galeria, os mapas aparecem em três colunas no desktop, duas em telas médias e uma no celular. Ao criar um mapa, escolha o livro principal. Você pode conectar destaques de outros livros da sua biblioteca. Os mapas anteriores à migração V6 aparecem como **Sem livro vinculado** até você escolher um livro em **Editar**.
