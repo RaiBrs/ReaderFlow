@@ -91,6 +91,39 @@ class LibraryApiTests {
         mvc.perform(request(get(secondLinks), owner)).andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(0)));
     }
 
+    @Test
+    void linksOnlyOwnedBooksAndDeletesOnlyTheSelectedMap() throws Exception {
+        Client owner = registerAndLogin();
+        Client other = registerAndLogin();
+        String book = createBook(owner, "Monte Cristo", 100);
+        String first = createHighlight(owner, book);
+        String second = createHighlight(owner, book);
+        String bookId = book.substring(BOOKS.length() + 1);
+        String foreign = createBook(other, "Privado", 100).substring(BOOKS.length() + 1);
+        String maps = "/api/highlight-maps";
+        String body = "{\"name\":\"Prisão\",\"bookId\":\"%s\"}";
+        mvc.perform(json(post(maps), owner, body.formatted("inválido"))).andExpect(status().isBadRequest());
+        mvc.perform(json(post(maps), owner, body.formatted(foreign))).andExpect(status().isNotFound());
+        var created = mvc.perform(json(post(maps), owner, body.formatted(bookId)))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.bookId").value(bookId)).andReturn();
+        String map = maps + "/" + JsonPath.read(created.getResponse().getContentAsString(), "$.id");
+        mvc.perform(json(patch(map), owner, body.formatted(foreign))).andExpect(status().isNotFound());
+        mvc.perform(request(get(maps), owner)).andExpect(jsonPath("$[0].bookId").value(bookId));
+        String pair = "/links/" + first + "/" + second;
+        mvc.perform(request(put(map + pair), owner)).andExpect(status().isNoContent());
+        String otherMap = createMap(owner, "Outro");
+        mvc.perform(json(patch(otherMap), owner, body.formatted(bookId))).andExpect(status().isOk());
+        mvc.perform(request(put(otherMap + pair), owner)).andExpect(status().isNoContent());
+        mvc.perform(request(delete(map), other)).andExpect(status().isNotFound());
+        mvc.perform(request(delete(map), owner)).andExpect(status().isNoContent());
+        mvc.perform(request(get(map + "/links"), owner)).andExpect(status().isNotFound());
+        mvc.perform(request(get(otherMap + "/links"), owner)).andExpect(jsonPath("$", hasSize(1)));
+        mvc.perform(request(get(book + "/highlights"), owner)).andExpect(jsonPath("$", hasSize(2)));
+        mvc.perform(request(delete(book), owner)).andExpect(status().isNoContent());
+        mvc.perform(request(get(maps), owner)).andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].bookId").isEmpty());
+    }
+
     private String createMap(Client reader, String name) throws Exception {
         MvcResult created = mvc.perform(json(post("/api/highlight-maps"), reader, """
                 {"name":"%s"}

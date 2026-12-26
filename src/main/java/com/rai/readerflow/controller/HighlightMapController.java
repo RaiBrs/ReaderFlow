@@ -1,6 +1,7 @@
 package com.rai.readerflow.controller;
 
 import com.rai.readerflow.dto.HighlightMapData;
+import com.rai.readerflow.exception.ApiException;
 import com.rai.readerflow.service.HighlightMapService;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
@@ -32,8 +33,8 @@ public class HighlightMapController {
     @PostMapping("/highlight-maps")
     @ResponseStatus(HttpStatus.CREATED)
     HighlightMapData.MapSummary create(Principal principal, @RequestBody Map<String, Object> body) {
-        JsonFields.allowOnly(body, "name");
-        return map.create(UUID.fromString(principal.getName()), JsonFields.text(body, "name", true));
+        JsonFields.allowOnly(body, "name", "bookId");
+        return map.create(UUID.fromString(principal.getName()), JsonFields.text(body, "name", true), bookId(body));
     }
 
     @GetMapping("/highlight-maps/{mapId}/links")
@@ -42,9 +43,27 @@ public class HighlightMapController {
     }
 
     @PatchMapping("/highlight-maps/{mapId}")
-    HighlightMapData.MapSummary rename(Principal principal, @PathVariable UUID mapId, @RequestBody Map<String, Object> body) {
-        JsonFields.allowOnly(body, "name");
-        return map.rename(UUID.fromString(principal.getName()), mapId, JsonFields.text(body, "name", true));
+    HighlightMapData.MapSummary update(Principal principal, @PathVariable UUID mapId, @RequestBody Map<String, Object> body) {
+        JsonFields.allowOnly(body, "name", "bookId");
+        return map.update(UUID.fromString(principal.getName()), mapId, JsonFields.text(body, "name", true), bookId(body));
+    }
+
+    private static UUID bookId(Map<String, Object> body) {
+        if (!body.containsKey("bookId")) return null;
+        String id = JsonFields.text(body, "bookId", true);
+        try {
+            UUID parsed = UUID.fromString(id);
+            if (parsed.toString().equalsIgnoreCase(id)) return parsed;
+        } catch (IllegalArgumentException ignored) {
+            // O cliente recebe o mesmo erro para qualquer UUID inválido.
+        }
+        throw ApiException.invalid("Informe um identificador de livro válido.");
+    }
+
+    @DeleteMapping("/highlight-maps/{mapId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void delete(Principal principal, @PathVariable UUID mapId) {
+        map.delete(UUID.fromString(principal.getName()), mapId);
     }
 
     @PutMapping("/highlight-maps/{mapId}/links/{first}/{second}")

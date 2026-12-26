@@ -26,15 +26,20 @@ public class HighlightMapRepository {
     }
 
     public List<HighlightMapData.MapSummary> maps(UUID owner) {
-        return jdbc.sql("SELECT id, name FROM highlight_maps WHERE owner_id = :owner ORDER BY name, id")
+        return jdbc.sql("SELECT id, name, book_id FROM highlight_maps WHERE owner_id = :owner ORDER BY name, id")
                 .param("owner", owner).query(HighlightMapData.MapSummary.class).list();
     }
 
-    public HighlightMapData.MapSummary create(UUID owner, String name) {
+    public Optional<HighlightMapData.MapSummary> create(UUID owner, String name, UUID bookId) {
         return jdbc.sql("""
-                INSERT INTO highlight_maps (id, owner_id, name)
-                VALUES (gen_random_uuid(), :owner, :name) RETURNING id, name
-                """).param("owner", owner).param("name", name).query(HighlightMapData.MapSummary.class).single();
+                INSERT INTO highlight_maps (id, owner_id, name, book_id)
+                SELECT gen_random_uuid(), :owner, :name, :book
+                WHERE CAST(:book AS uuid) IS NULL OR EXISTS (
+                    SELECT 1 FROM books WHERE id = :book AND owner_id = :owner
+                )
+                RETURNING id, name, book_id
+                """).param("owner", owner).param("name", name).param("book", bookId)
+                .query(HighlightMapData.MapSummary.class).optional();
     }
 
     public boolean ownsMap(UUID owner, UUID mapId) {
@@ -42,13 +47,21 @@ public class HighlightMapRepository {
                 .param("map", mapId).param("owner", owner).query(Boolean.class).single();
     }
 
-    public Optional<HighlightMapData.MapSummary> rename(UUID owner, UUID mapId, String name) {
+    public Optional<HighlightMapData.MapSummary> update(UUID owner, UUID mapId, String name, UUID bookId) {
         return jdbc.sql("""
-                UPDATE highlight_maps SET name = :name
+                UPDATE highlight_maps SET name = :name, book_id = COALESCE(:book, book_id)
                 WHERE id = :map AND owner_id = :owner
-                RETURNING id, name
-                """).param("name", name).param("map", mapId).param("owner", owner)
+                  AND (CAST(:book AS uuid) IS NULL OR EXISTS (
+                      SELECT 1 FROM books WHERE id = :book AND owner_id = :owner
+                  ))
+                RETURNING id, name, book_id
+                """).param("name", name).param("map", mapId).param("owner", owner).param("book", bookId)
                 .query(HighlightMapData.MapSummary.class).optional();
+    }
+
+    public boolean delete(UUID owner, UUID mapId) {
+        return jdbc.sql("DELETE FROM highlight_maps WHERE id = :map AND owner_id = :owner")
+                .param("map", mapId).param("owner", owner).update() == 1;
     }
 
     public List<HighlightMapData.Link> links(UUID owner, UUID mapId) {

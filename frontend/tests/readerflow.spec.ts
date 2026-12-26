@@ -223,7 +223,7 @@ test('separa as ações e organiza a Biblioteca em uma grade responsiva', async 
   await expect(readingList.getByRole('button', { name: /^Destaques de/ })).toHaveCount(1)
   await expect(readingList.getByRole('button', { name: /^Atualizar página/ })).toHaveCount(1)
   await expect(readingList.getByRole('button', { name: /Editar livro|Excluir livro/ })).toHaveCount(0)
-  await expect(page.getByRole('navigation', { name: 'Leituras' }).getByRole('button')).toHaveCount(2)
+  await expect(page.getByRole('navigation', { name: 'Leituras' }).getByRole('button')).toHaveCount(3)
   await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
   const libraryList = page.getByRole('list', { name: 'Livros da biblioteca' })
   await expect(libraryList.getByRole('button', { name: /^Editar livro/ })).toHaveCount(4)

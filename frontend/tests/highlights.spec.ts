@@ -87,7 +87,9 @@ test('registra uma página, conecta ideias entre livros e revisita o mapa', asyn
     [first.id, []], [second.id, [{ id: 'second-note', page: null, content: 'Uma voz pouco confiável' }]],
   ])
   let links: HighlightLink[] = []
-  const maps = [{ id: 'other-map', name: 'Conexões existentes' }]
+  const maps: { id: string, name: string, bookId: string | null }[] = [
+    { id: 'other-map', name: 'Conexões existentes', bookId: null },
+  ]
 
   await page.route('**/api/**', async route => {
     const req = route.request()
@@ -105,13 +107,14 @@ test('registra uma página, conecta ideias entre livros e revisita o mapa', asyn
     if (path === '/api/books/first/highlights' && method === 'GET') return route.fulfill({ json: notes.get(first.id) })
     expect(req.headers()['x-csrf-token']).toBe('reader')
     if (path === '/api/highlight-maps/other-map' && method === 'PATCH') {
-      expect(req.postDataJSON()).toEqual({ name: 'Fernand e a traição' })
+      expect(req.postDataJSON()).toEqual({ name: 'Fernand e a traição', bookId: first.id })
+      maps[0].bookId = first.id
       maps[0].name = 'Fernand e a traição'
       return route.fulfill({ json: maps[0] })
     }
     if (path === '/api/highlight-maps' && method === 'POST') {
-      expect(req.postDataJSON()).toEqual({ name: 'Dantès na prisão' })
-      const map = { id: 'prison', name: 'Dantès na prisão' }
+      expect(req.postDataJSON()).toEqual({ name: 'Dantès na prisão', bookId: first.id })
+      const map = { id: 'prison', name: 'Dantès na prisão', bookId: first.id }
       maps.push(map)
       return route.fulfill({ status: 201, json: map })
     }
@@ -149,12 +152,12 @@ test('registra uma página, conecta ideias entre livros e revisita o mapa', asyn
   await expect(page.getByText('Página marcada')).toBeVisible()
   await page.getByRole('button', { name: 'Mapa de conexões', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Mapas de conexões' })).toBeVisible()
-  await page.getByRole('button', { name: 'Renomear mapa Conexões existentes', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Conexões existentes', exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Editar mapa Conexões existentes', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Conexões existentes Sem livro vinculado', exact: true })).toHaveCount(0)
   await expect(page.getByLabel('Nome do mapa')).toHaveValue('Conexões existentes')
   await page.getByLabel('Nome do mapa').fill(' Fernand e a traição ')
-  await page.getByRole('button', { name: 'Salvar nome', exact: true }).click()
-  await expect(page.getByRole('list', { name: 'Seus mapas' }).getByRole('button', { name: 'Fernand e a traição', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Salvar alterações', exact: true }).click()
+  await expect(page.getByRole('list', { name: 'Seus mapas' }).getByRole('button', { name: 'Fernand e a traição Monte Cristo', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Novo mapa' }).click()
   await page.getByLabel('Nome do mapa').fill('Dantès na prisão')
   await page.getByRole('button', { name: 'Criar mapa' }).click()
@@ -166,19 +169,86 @@ test('registra uma página, conecta ideias entre livros e revisita o mapa', asyn
   await page.getByRole('button', { name: 'Mapa de conexões', exact: true }).click()
   const gallery = page.getByRole('list', { name: 'Seus mapas' })
   await expect(gallery.getByRole('listitem')).toHaveCount(2)
-  const row = await gallery.getByRole('listitem').evaluateAll(items =>
-    items.map(item => ({ x: item.getBoundingClientRect().x, y: item.getBoundingClientRect().y })))
-  expect(row[1].x).toBeGreaterThan(row[0].x)
-  expect(row[1].y).toBe(row[0].y)
-  await gallery.getByRole('button', { name: 'Fernand e a traição', exact: true }).click()
+  await gallery.getByRole('button', { name: 'Fernand e a traição Monte Cristo', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Fernand e a traição' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Desconectar' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Voltar aos mapas' }).click()
-  await gallery.getByRole('button', { name: 'Dantès na prisão', exact: true }).click()
+  await gallery.getByRole('button', { name: 'Dantès na prisão Monte Cristo', exact: true }).click()
   await page.getByRole('button', { name: /Uma voz pouco confiável/ }).click()
   await expect(page.getByText('Uma voz pouco confiável', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Desconectar' }).click()
   await expect(page.getByText('Conexão removida.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Desconectar' })).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test('organiza quatro mapas em linhas sem rolagem horizontal', async ({ page }) => {
+  const maps = ['Prisão', 'Memória', 'Fé', 'Tempo'].map((name, index) => ({
+    id: String(index), name, bookId: null,
+  }))
+  await page.route('**/api/books', route => route.fulfill({ json: [] }))
+  await page.route('**/api/highlight-maps', route => route.fulfill({ json: maps }))
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Mapas', exact: true }).click()
+  const cards = page.getByRole('list', { name: 'Seus mapas' }).getByRole('listitem')
+  await expect(cards).toHaveCount(4)
+  const width = page.viewportSize()!.width
+  const columns = width >= 1024 ? 3 : width >= 601 ? 2 : 1
+  const positions = await cards.evaluateAll(items =>
+    items.map(item => ({ x: item.getBoundingClientRect().x, y: item.getBoundingClientRect().y })))
+  expect(positions[columns].x).toBe(positions[0].x)
+  expect(positions[columns].y).toBeGreaterThan(positions[0].y)
+  expect(positions.filter(card => card.y === positions[0].y)).toHaveLength(columns)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+})
+
+test('abre Mapas pela navegação, vincula um livro e só exclui após confirmação', async ({ page }) => {
+  const book = { id: 'a', title: 'Dom Casmurro', author: null, totalPages: 200,
+    currentPage: 0, progressPercent: 0, remainingPages: 200, status: 'QUERO_LER' }
+  let deletions = 0
+  await page.route('**/api/**', route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/books') return route.fulfill({ json: [book] })
+    if (path === '/api/auth/csrf') return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'reader' } })
+    if (path === '/api/highlight-maps' && request.method() === 'GET') return route.fulfill({ json: [] })
+    if (path === '/api/highlight-maps' && request.method() === 'POST') {
+      expect(request.postDataJSON()).toEqual({ name: 'Memória', bookId: book.id })
+      return route.fulfill({ status: 201, json: { id: 'map', ...request.postDataJSON() } })
+    }
+    if (path === '/api/highlights' || path === '/api/highlight-maps/map/links') return route.fulfill({ json: [] })
+    if (path === '/api/highlight-maps/map' && request.method() === 'DELETE') {
+      expect(request.headers()['x-csrf-token']).toBe('reader')
+      deletions++
+      return route.fulfill({ status: deletions === 1 ? 500 : 204 })
+    }
+    throw new Error('Requisição inesperada ' + path)
+  })
+  await page.goto('/')
+  const maps = page.getByRole('button', { name: 'Mapas', exact: true })
+  await maps.click()
+  await expect(maps).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByText('Voltar ao livro')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Novo mapa' }).click()
+  await page.getByLabel('Nome do mapa').fill('Memória')
+  await page.getByRole('button', { name: 'Criar mapa' }).click()
+  await expect(page.getByLabel('Livro principal')).toBeFocused()
+  await page.getByLabel('Livro principal').selectOption(book.id)
+  await page.getByRole('button', { name: 'Criar mapa' }).click()
+  await page.getByRole('button', { name: 'Voltar aos mapas' }).click()
+  const card = page.getByRole('button', { name: 'Memória Dom Casmurro' })
+  const remove = page.getByRole('button', { name: 'Excluir mapa Memória' })
+  await expect(card).toBeVisible()
+  await remove.click()
+  await page.keyboard.press('Escape')
+  await expect(card).toBeVisible()
+  expect(deletions).toBe(0)
+  await remove.click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'Excluir mapa' }).click()
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Excluir mapa' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(card).toHaveCount(0)
+  expect(deletions).toBe(2)
 })

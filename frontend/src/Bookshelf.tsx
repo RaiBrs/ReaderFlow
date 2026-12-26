@@ -59,7 +59,7 @@ interface ShelfProps {
 export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
   const [books, setBooks] = useState(initialBooks)
   const [library, setLibrary] = useState(false)
-  const [showMap, setShowMap] = useState(false)
+  const [mapView, setMapView] = useState<'all' | 'book' | null>(null)
   const [openedId, setOpenedId] = useState<string | null>(null)
   const openedBook = books.find(book => book.id === openedId)
   const [editing, setEditing] = useState<Editor | null>(null)
@@ -156,7 +156,7 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
     window.scrollTo(0, 0)
     setLibrary(showAll)
     setOpenedId(null)
-    setShowMap(false)
+    setMapView(null)
     setNotice('')
     setError('')
   }
@@ -167,16 +167,21 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
         <div className="bar">
           <Brand />
           <nav aria-label="Leituras">
-            <button aria-pressed={!library} onClick={() => showLibrary(false)}>Em leitura</button>
-            <button aria-pressed={library} onClick={() => showLibrary(true)}>Biblioteca</button>
+            <button aria-pressed={!mapView && !library} onClick={() => showLibrary(false)}>Em leitura</button>
+            <button aria-pressed={!mapView && library} onClick={() => showLibrary(true)}>Biblioteca</button>
+            <button aria-pressed={!!mapView} onClick={() => {
+              showLibrary(false)
+              setMapView('all')
+            }}>Mapas</button>
           </nav>
           <button className="logout" disabled={busy} onClick={signOut}>Sair</button>
         </div>
       </header>
-      {showMap ? <HighlightMaps bookId={openedId} onExit={onExit} onBack={() => setShowMap(false)}
-          openBook={id => { setOpenedId(id); setShowMap(false) }} />
+      {mapView ? <HighlightMaps key={mapView} books={books} bookId={openedId} onExit={onExit}
+          onBack={() => setMapView(null)} onLibrary={() => showLibrary(true)}
+          openBook={id => { setOpenedId(id); setMapView(null) }} />
         : openedBook ? <BookHighlights key={openedBook.id} book={openedBook} onBack={() => setOpenedId(null)}
-          onExit={onExit} onOpenMap={() => setShowMap(true)} notice={notice}
+          onExit={onExit} onOpenMap={() => setMapView('book')} notice={notice}
           onProgress={() => openEditor({ mode: 'progress', book: openedBook })} />
         : <main>
         <div className="heading">

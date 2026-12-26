@@ -9,5 +9,5 @@ public final class HighlightMapData {
 
     public record Link(UUID firstId, UUID secondId) {}
 
-    public record MapSummary(UUID id, String name) {}
+    public record MapSummary(UUID id, String name, UUID bookId) {}
 }

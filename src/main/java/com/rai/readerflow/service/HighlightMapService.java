@@ -25,12 +25,16 @@ public class HighlightMapService {
         return repository.maps(owner);
     }
 
-    public HighlightMapData.MapSummary create(UUID owner, String name) {
-        return repository.create(owner, validatedName(name));
+    public HighlightMapData.MapSummary create(UUID owner, String name, UUID bookId) {
+        return repository.create(owner, validatedName(name), bookId).orElseThrow(ApiException::bookNotFound);
     }
 
-    public HighlightMapData.MapSummary rename(UUID owner, UUID mapId, String name) {
-        return repository.rename(owner, mapId, validatedName(name)).orElseThrow(ApiException::mapNotFound);
+    public HighlightMapData.MapSummary update(UUID owner, UUID mapId, String name, UUID bookId) {
+        return repository.update(owner, mapId, validatedName(name), bookId).orElseThrow(ApiException::mapNotFound);
+    }
+
+    public void delete(UUID owner, UUID mapId) {
+        if (!repository.delete(owner, mapId)) throw ApiException.mapNotFound();
     }
 
     private static String validatedName(String name) {

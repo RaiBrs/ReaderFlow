@@ -40,6 +40,8 @@ test('navega pelo painel com o teclado na mesma ordem dos atalhos visíveis', as
   await expect(library).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('heading', { name: 'Biblioteca' })).toBeVisible()
   await page.keyboard.press('Tab')
+  await expect(navigation.getByRole('button', { name: 'Mapas' })).toBeFocused()
+  await page.keyboard.press('Tab')
   await expect(page.getByRole('button', { name: 'Sair', exact: true })).toBeFocused()
   await page.keyboard.press('Tab')
   await expect(page.getByRole('button', { name: 'Adicionar livro' })).toBeFocused()

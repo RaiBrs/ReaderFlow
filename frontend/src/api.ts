@@ -33,10 +33,12 @@ export interface HighlightLink {
 export interface HighlightMap {
   id: string
   name: string
+  bookId?: string | null
 }
 
 function isMap(value: unknown): value is HighlightMap {
   return isObject(value) && typeof value.id === 'string' && typeof value.name === 'string'
+    && (value.bookId == null || typeof value.bookId === 'string')
 }
 
 function isHighlight(value: unknown): value is Highlight {
@@ -74,11 +76,15 @@ export function listHighlightMaps() {
   return readList('/highlight-maps', isMap)
 }
 
-export async function saveHighlightMap(name: string, id?: string) {
+export async function saveHighlightMap(name: string, bookId: string, id?: string) {
   const path = '/highlight-maps' + (id ? '/' + encodeURIComponent(id) : '')
-  const map = await write(path, { name }, id ? 'PATCH' : 'POST')
+  const map = await write(path, { name, bookId }, id ? 'PATCH' : 'POST')
   if (!isMap(map)) throw new Error('A API retornou um mapa inválido.')
   return map
+}
+
+export async function deleteHighlightMap(id: string) {
+  await write('/highlight-maps/' + encodeURIComponent(id), undefined, 'DELETE')
 }
 
 function linkPath(mapId: string) {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   changeLink, deleteHighlight, errorMessage, listHighlightEntries, listHighlightLinks, listHighlightMaps, saveHighlightMap,
-  listHighlights, saveHighlight, SessionExpired,
+  deleteHighlightMap, listHighlights, saveHighlight, SessionExpired,
   type Book, type Highlight, type HighlightEntry, type HighlightLink, type HighlightMap,
 } from './api'
 
@@ -180,25 +180,50 @@ export function BookHighlights({ book, onBack, onExit, onOpenMap, onProgress, no
 
 type MapNavigation = { onExit: Exit, openBook: (id: string) => void, onBack: () => void, bookId: string | null }
 
-export function HighlightMaps({ onExit, openBook, onBack, bookId }: MapNavigation) {
+export function HighlightMaps({ onExit, openBook, onBack, bookId, books, onLibrary }: MapNavigation & {
+  books: Book[]
+  onLibrary: () => void
+}) {
   const { data: maps, setData, error: loadError, retry } = useLoad(listHighlightMaps, onExit)
   const [selected, setSelected] = useState<HighlightMap | null>(null)
   const [editor, setEditor] = useState<HighlightMap | 'new' | null>(null)
+  const [deleting, setDeleting] = useState<HighlightMap | null>(null)
+  const confirmation = useRef<HTMLDialogElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
   const renaming = editor !== null && editor !== 'new' ? editor : null
-  const visibleMaps = maps?.filter(map => map.id !== renaming?.id) ?? []
+  const visibleMaps = maps?.filter(map => map.id !== renaming?.id &&
+    (!bookId || !map.bookId || map.bookId === bookId)) ?? []
+
+  async function remove() {
+    if (!deleting || busy) return
+    setBusy(true)
+    setError('')
+    try {
+      await deleteHighlightMap(deleting.id)
+      setData(current => current?.filter(item => item.id !== deleting.id) ?? [])
+      confirmation.current?.close()
+      heading.current?.focus()
+    } catch (problem) {
+      if (problem instanceof SessionExpired) onExit(problem.message)
+      else setError(errorMessage(problem))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy) return
-    const name = String(new FormData(event.currentTarget).get('name') ?? '').trim()
+    const fields = new FormData(event.currentTarget)
+    const name = String(fields.get('name') ?? '').trim()
     if (!name) { setError('Informe um nome para o mapa.'); return }
     setBusy(true)
     setError('')
     try {
-      const map = await saveHighlightMap(name, renaming?.id)
+      const map = await saveHighlightMap(name, String(fields.get('bookId')), renaming?.id)
       setData(current => [...(current ?? []).filter(item => item.id !== map.id), map]
         .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')))
       setEditor(null)
@@ -211,34 +236,67 @@ export function HighlightMaps({ onExit, openBook, onBack, bookId }: MapNavigatio
     }
   }
 
-  if (selected) return <HighlightLibrary key={selected.id} map={selected} bookId={bookId}
+  if (selected) return <HighlightLibrary key={selected.id} map={selected} bookId={selected.bookId ?? bookId}
     onBack={() => setSelected(null)} onExit={onExit} openBook={openBook} />
 
-  return <main className="highlights">
-    <button className="back-link" onClick={onBack}>← Voltar ao livro</button>
+  return <main className="highlights maps">
+    {bookId && <button className="back-link" onClick={onBack}>← Voltar ao livro</button>}
     <div className="highlights-heading">
-      <h1>Mapas de conexões</h1>
-      {maps && !editor && <button className="primary" onClick={() => setEditor('new')}>+ Novo mapa</button>}
+      <h1 ref={heading} tabIndex={-1}>Mapas de conexões</h1>
+      {maps && books.length > 0 && !editor && <button className="primary" onClick={() => setEditor('new')}>+ Novo mapa</button>}
     </div>
     {!maps && <LoadStatus error={loadError} retry={retry} />}
     {editor && <form className="map-create" key={renaming?.id ?? 'new'} onSubmit={save}>
       <label>Nome do mapa<input name="name" required maxLength={100} defaultValue={renaming?.name} autoFocus /></label>
+      <label>Livro principal
+        <select name="bookId" required defaultValue={renaming?.bookId ?? bookId ?? ''}>
+          <option value="">Escolha um livro</option>
+          {books.map(book => <option key={book.id} value={book.id}>{book.title}</option>)}
+        </select>
+      </label>
       {error && <p role="alert">{error}</p>}
       <div className="actions">
         <button type="button" disabled={busy} onClick={() => { setEditor(null); setError('') }}>Cancelar</button>
-        <button className="primary" disabled={busy}>{busy ? 'Salvando…' : renaming ? 'Salvar nome' : 'Criar mapa'}</button>
+        <button className="primary" disabled={busy}>{busy ? 'Salvando…' : renaming ? 'Salvar alterações' : 'Criar mapa'}</button>
       </div>
     </form>}
-    {maps?.length === 0 && !editor && <div className="empty"><p>Crie um mapa para reunir conexões sobre um tema.</p></div>}
+    {maps && !books.length && <div className="empty">
+      <p>Adicione um livro à biblioteca para criar um mapa.</p>
+      <button className="outline" onClick={onLibrary}>Abrir biblioteca</button>
+    </div>}
+    {maps && books.length > 0 && !visibleMaps.length && !editor &&
+      <div className="empty"><p>Crie um mapa para reunir conexões sobre um tema.</p></div>}
     {visibleMaps.length > 0 && <ul className="books map-gallery" aria-label="Seus mapas">
       {visibleMaps.map(map => <li key={map.id}>
         <button className="map-card" disabled={busy} onClick={() => { setEditor(null); setError(''); setSelected(map) }}>
-          <span>{map.name}</span><span aria-hidden="true">→</span>
+          <span>{map.name}<small>{books.find(book => book.id === map.bookId)?.title ?? 'Sem livro vinculado'}</small></span>
+          <span aria-hidden="true">→</span>
         </button>
-        <button className="map-rename" disabled={busy} aria-label={'Renomear mapa ' + map.name}
-          onClick={() => { setEditor(map); setError('') }}>Renomear</button>
+        <div className="map-actions">
+          <button disabled={busy || !books.length} aria-label={'Editar mapa ' + map.name}
+            onClick={() => { setEditor(map); setError('') }}>Editar</button>
+          <button className="danger" disabled={busy} aria-label={'Excluir mapa ' + map.name}
+            onClick={() => {
+              setDeleting(map)
+              setError('')
+              confirmation.current?.showModal()
+            }}>Excluir</button>
+        </div>
       </li>)}
     </ul>}
+    <dialog ref={confirmation} aria-labelledby="delete-map-title" aria-describedby="delete-map-info"
+      onCancel={event => { if (busy) event.preventDefault() }}
+      onClose={() => { setDeleting(null); setError('') }}>
+      <div className="confirmation">
+        <h2 id="delete-map-title">Excluir mapa?</h2>
+        <p id="delete-map-info">O mapa “{deleting?.name}” e suas conexões serão excluídos. Os livros e destaques serão preservados.</p>
+        {error && <p role="alert">{error}</p>}
+        <div className="actions">
+          <button disabled={busy} onClick={() => confirmation.current?.close()}>Cancelar</button>
+          <button className="primary delete" disabled={busy} onClick={remove}>Excluir mapa</button>
+        </div>
+      </div>
+    </dialog>
   </main>
 }
 
@@ -273,7 +331,7 @@ function HighlightLibrary({ onExit, openBook, onBack, bookId, map }: MapNavigati
   const focused = data?.entries.find(item => item.id === focusedId)
     ?? data?.entries.find(item => linkedIds.has(item.id))
     ?? data?.entries.find(item => item.bookId === bookId)
-    ?? data?.entries[0]
+    ?? (map.bookId ? undefined : data?.entries[0])
   const neighborIds = focused && data ? neighborsOf(focused.id, data.links) : new Set<string>()
   const neighbors = data?.entries.filter(item => neighborIds.has(item.id)) ?? []
   const choices = data?.entries.filter(item => item.id !== focused?.id && !neighborIds.has(item.id)) ?? []
@@ -324,7 +382,10 @@ function HighlightLibrary({ onExit, openBook, onBack, bookId, map }: MapNavigati
         </nav>
       </div>
       {!data && <LoadStatus error={loadError} retry={retry} />}
-      {data?.entries.length === 0 && <div className="empty"><p>Abra um livro e salve um destaque para começar.</p></div>}
+      {data && !focused && <div className="empty">
+        <p>Salve um destaque no livro para começar.</p>
+        {map.bookId && <button className="outline" onClick={() => openBook(map.bookId!)}>Abrir livro</button>}
+      </div>}
       {focused && <div className={mode === 'list' ? 'highlight-library' : undefined}>
         {mode === 'list' && <div className="list">
           <label>Buscar destaques<input type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
