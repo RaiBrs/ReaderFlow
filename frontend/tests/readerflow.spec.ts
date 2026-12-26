@@ -103,17 +103,76 @@ async function api(page: Page, options: ApiOptions = {}) {
   return writes
 }
 
-test('encerra carregamento quando a API não responde e permite tentar novamente', async ({ page }) => {
+test('aguarda a inicialização e abre o login automaticamente quando o servidor responde', async ({ page }) => {
   await page.clock.install()
-  await page.route('**/api/books', () => {})
+  let attempts = 0
+  await page.route('**/api/books', () => { attempts++ })
   await page.goto('/')
   await expect(page.getByRole('status')).toHaveText('Carregando biblioteca…')
+  await page.clock.fastForward(3_001)
+  await expect(page.getByRole('status')).toHaveText('Iniciando servidor…')
+  await expect(page.getByRole('button', { name: 'Cancelar espera' })).toBeVisible()
   await page.clock.fastForward(30_001)
-  await expect(page.getByRole('alert')).toContainText('O servidor demorou a responder')
-  await expect(page.getByText('Carregando biblioteca…')).toHaveCount(0)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expect(attempts).toBe(1)
   await page.route('**/api/books', route => route.fulfill({ status: 401 }))
-  await page.getByRole('button', { name: 'Tentar novamente' }).click()
+  await page.clock.fastForward(5_001)
   await expect(page.getByRole('button', { name: 'Entrar', exact: true })).toBeVisible()
+  await expect(page.getByText('Iniciando servidor…')).toHaveCount(0)
+})
+
+test('espera várias tentativas sem sobrepor consultas e para quando a biblioteca carrega', async ({ page }) => {
+  await page.clock.install()
+  let attempts = 0
+  await page.route('**/api/books', route => {
+    attempts++
+    if (attempts === 3) return route.fulfill({ json: [reading] })
+  })
+  await page.goto('/')
+  await expect.poll(() => attempts).toBe(1)
+  await page.clock.fastForward(29_000)
+  expect(attempts).toBe(1)
+  await page.clock.fastForward(1_001)
+  await expect(page.getByRole('status')).toHaveText('Iniciando servidor…')
+  await page.clock.fastForward(5_001)
+  await expect.poll(() => attempts).toBe(2)
+  await page.clock.fastForward(30_001)
+  await page.clock.fastForward(5_001)
+  await expect(page.getByRole('heading', { name: reading.title })).toBeVisible()
+  await page.clock.fastForward(60_000)
+  expect(attempts).toBe(3)
+})
+
+for (const pending of [true, false]) {
+  test('cancelar espera interrompe ' + (pending ? 'a consulta pendente' : 'as próximas tentativas'), async ({ page }) => {
+    await page.clock.install()
+    let attempts = 0
+    await page.route('**/api/books', route => {
+      attempts++
+      if (!pending) return route.fulfill({ status: 503 })
+    })
+    await page.goto('/')
+    await expect.poll(() => attempts).toBe(1)
+    await page.clock.fastForward(3_001)
+    await expect(page.getByRole('button', { name: 'Cancelar espera' })).toBeVisible()
+    await page.getByRole('button', { name: 'Cancelar espera' }).click()
+    await expect(page.getByRole('alert')).toHaveText('Espera cancelada.')
+    await page.clock.fastForward(60_000)
+    expect(attempts).toBe(1)
+    await page.route('**/api/books', route => route.fulfill({ status: 401 }))
+    await page.getByRole('button', { name: 'Tentar novamente' }).click()
+    await expect(page.getByRole('button', { name: 'Entrar', exact: true })).toBeVisible()
+  })
+}
+
+test('uma sessão não autenticada abre o login sem repetir consultas', async ({ page }) => {
+  await page.clock.install()
+  let attempts = 0
+  await page.route('**/api/books', route => { attempts++; return route.fulfill({ status: 401 }) })
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: 'Entrar', exact: true })).toBeVisible()
+  await page.clock.fastForward(60_000)
+  expect(attempts).toBe(1)
 })
 
 test('limita os campos de livro na criação e na edição', async ({ page }) => {
@@ -148,6 +207,7 @@ test('não repete uma gravação sem resposta e preserva o formulário após o p
   await page.clock.fastForward(30_001)
   await expect(page.getByRole('alert')).toContainText('Não foi possível confirmar a operação')
   await expect(page.getByLabel('Título', { exact: true })).toHaveValue('Novo livro')
+  await page.clock.fastForward(60_000)
   expect(attempts).toBe(1)
 })
 
@@ -524,19 +584,30 @@ test('falha no logout mantém a biblioteca e informa o erro', async ({ page }) =
   await expect(page.getByRole('heading', { name: reading.title })).toBeVisible()
 })
 
-for (const failure of ['network', 'server', 'malformed', 'contract'] as const) {
+for (const failure of ['network', 'server', 'bad-gateway', 'gateway-timeout', 'internal', 'malformed', 'contract'] as const) {
   test('consulta falha por ' + failure + ' e se recupera ao tentar novamente', async ({ page }) => {
+    await page.clock.install()
     await api(page)
     // Este interceptor vale só para a primeira consulta.
     await page.route('**/api/books', async route => {
       if (failure === 'network') return route.abort('failed')
       if (failure === 'server') return route.fulfill({ status: 503 })
+      if (failure === 'bad-gateway') return route.fulfill({ status: 502 })
+      if (failure === 'gateway-timeout') return route.fulfill({ status: 504 })
+      if (failure === 'internal') return route.fulfill({ status: 500 })
       if (failure === 'malformed') return route.fulfill({ contentType: 'application/json', body: '{' })
       return route.fulfill({ json: [{ id: 'incomplete' }] })
     }, { times: 1 })
     await page.goto('/')
-    await expect(page.getByRole('alert')).toBeVisible()
-    await page.getByRole('button', { name: 'Tentar novamente' }).click()
+    if (['network', 'server', 'bad-gateway', 'gateway-timeout'].includes(failure)) {
+      await expect(page.getByRole('status')).toHaveText('Iniciando servidor…')
+      await page.clock.fastForward(5_001)
+    } else {
+      await expect(page.getByRole('alert')).toBeVisible()
+      await page.clock.fastForward(60_000)
+      await expect(page.getByRole('alert')).toBeVisible()
+      await page.getByRole('button', { name: 'Tentar novamente' }).click()
+    }
     await expect(page.getByRole('heading', { name: reading.title })).toBeVisible()
   })
 }

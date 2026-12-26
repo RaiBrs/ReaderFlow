@@ -76,7 +76,9 @@ Os limites usam janelas de 15 minutos. O login permite 8 tentativas por e-mail e
 
 Título aceita até 300 caracteres, autor até 200 e anotação/citação até 10.000. O nome do mapa mantém o limite de 100. A API rejeita excessos com `400`, sem truncar o conteúdo ou aplicar a edição. O frontend também limita o preenchimento dos campos.
 
-As chamadas à API têm prazo de 30 segundos, incluindo a leitura do JSON. Se o backend estiver iniciando ou indisponível, a tela apresenta uma mensagem e permite tentar novamente. Uma gravação que exceda o prazo pode ter sido concluída no servidor: atualize os dados antes de repetir a ação.
+As chamadas à API têm prazo de 30 segundos, incluindo a leitura do JSON. Na consulta inicial à biblioteca, após 3 segundos a tela mostra **Iniciando servidor**. Em falhas de conexão, timeout ou HTTP 502/503/504, essa consulta GET é repetida 5 segundos após encerrar a tentativa anterior, até o servidor responder ou o leitor selecionar **Cancelar espera**. Uma resposta 401 abre o login; outros erros e respostas inválidas apresentam uma mensagem e opção de tentar novamente. Sair da espera cancela a consulta pendente e os temporizadores.
+
+Login, cadastro, logout e gravações não são repetidos automaticamente. Uma gravação que exceda o prazo pode ter sido concluída no servidor: atualize os dados antes de repetir a ação.
 
 O [Dockerfile](Dockerfile) gera a imagem do backend com Java 25. Construa a imagem na raiz do repositório.
 

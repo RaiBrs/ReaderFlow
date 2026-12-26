@@ -11,6 +11,9 @@ export interface Book {
 
 export class SessionExpired extends Error {}
 
+// Apenas falhas transitórias permitem repetir a consulta inicial à biblioteca.
+export class ServerUnavailable extends Error {}
+
 export interface Highlight {
   id: string
   page: number | null
@@ -120,6 +123,7 @@ function isBook(value: unknown): value is Book {
 
 async function request(path: string, options: RequestInit = {}): Promise<unknown> {
   const controller = new AbortController()
+  const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal
   const timer = setTimeout(() => controller.abort(), 30_000)
   const timeoutMessage = options.method && options.method !== 'GET'
     ? 'O servidor demorou a responder. Não foi possível confirmar a operação. Atualize a página antes de tentar novamente.'
@@ -127,9 +131,10 @@ async function request(path: string, options: RequestInit = {}): Promise<unknown
   try {
     let response: Response
     try {
-      response = await fetch('/api' + path, { ...options, signal: controller.signal })
-    } catch {
-      throw new Error(controller.signal.aborted
+      response = await fetch('/api' + path, { ...options, signal })
+    } catch (error) {
+      if (options.signal?.aborted) throw error
+      throw new ServerUnavailable(controller.signal.aborted
         ? timeoutMessage : 'Falha de conexão. Verifique sua rede e tente novamente.')
     }
 
@@ -138,11 +143,16 @@ async function request(path: string, options: RequestInit = {}): Promise<unknown
       throw new SessionExpired('Sua sessão expirou. Entre novamente.')
     }
     if (response.status === 403) throw new Error('A sessão mudou. Recarregue a página.')
+    if ([502, 503, 504].includes(response.status)) {
+      throw new ServerUnavailable('Serviço indisponível. Tente novamente em instantes.')
+    }
     if (response.status >= 500) throw new Error('Serviço indisponível. Tente novamente em instantes.')
     if (response.status === 204 || (path === '/auth/register' && response.status === 201)) return
 
-    const data: unknown = await response.json().catch(() => {
-      throw new Error(controller.signal.aborted ? timeoutMessage : 'A API retornou uma resposta inválida.')
+    const data: unknown = await response.json().catch((error: unknown) => {
+      if (options.signal?.aborted) throw error
+      if (controller.signal.aborted) throw new ServerUnavailable(timeoutMessage)
+      throw new Error('A API retornou uma resposta inválida.')
     })
     if (!response.ok) {
       if (isObject(data) && typeof data.detail === 'string') throw new Error(data.detail)
@@ -180,8 +190,8 @@ export async function logout() {
   await write('/auth/logout')
 }
 
-export async function listBooks() {
-  const data = await request('/books')
+export async function listBooks(signal?: AbortSignal) {
+  const data = await request('/books', { signal })
   if (!Array.isArray(data) || !data.every(isBook)
     || data.some(book => !book.id.trim() || !book.title.trim())
     || new Set(data.map(book => book.id)).size !== data.length) {

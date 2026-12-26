@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import { errorMessage, listBooks, login, register, SessionExpired, type Book } from './api'
+import { errorMessage, listBooks, login, register, ServerUnavailable, SessionExpired, type Book } from './api'
 import { Bookshelf } from './Bookshelf'
 import { Brand } from './Brand'
 import '@fontsource-variable/inter'
@@ -65,38 +65,67 @@ function Login({ onLogin, notice }: { onLogin: () => void, notice: string }) {
 }
 
 type Screen =
-  | { name: 'loading' }
+  | { name: 'loading', starting: boolean }
   | { name: 'error', message: string }
   | { name: 'login', notice: string }
   | { name: 'books', books: Book[] }
 
 function App() {
-  const [screen, setScreen] = useState<Screen>({ name: 'loading' })
+  const [screen, setScreen] = useState<Screen>({ name: 'loading', starting: false })
 
   useEffect(() => {
     if (screen.name !== 'loading') return
     let active = true
-    // A própria consulta à biblioteca verifica se o cookie ainda é válido.
-    listBooks().then(books => {
-      if (active) setScreen({ name: 'books', books })
-    }).catch(error => {
-      if (!active) return
-      setScreen(error instanceof SessionExpired
-        ? { name: 'login', notice: '' }
-        : { name: 'error', message: errorMessage(error) })
-    })
-    return () => { active = false }
+    const controller = new AbortController()
+    let retryTimer: ReturnType<typeof setTimeout> | undefined
+    const startingTimer = setTimeout(() => {
+      if (active) setScreen({ name: 'loading', starting: true })
+    }, 3_000)
+
+    async function loadLibrary() {
+      try {
+        // Somente este GET é repetido; login e gravações não passam por este ciclo.
+        const books = await listBooks(controller.signal)
+        if (active) setScreen({ name: 'books', books })
+      } catch (error) {
+        if (!active) return
+        if (error instanceof ServerUnavailable) {
+          setScreen({ name: 'loading', starting: true })
+          // A próxima consulta começa apenas depois de a anterior encerrar.
+          retryTimer = setTimeout(loadLibrary, 5_000)
+          return
+        }
+        setScreen(error instanceof SessionExpired
+          ? { name: 'login', notice: '' }
+          : { name: 'error', message: errorMessage(error) })
+      }
+    }
+    void loadLibrary()
+    return () => {
+      active = false
+      clearTimeout(startingTimer)
+      clearTimeout(retryTimer)
+      controller.abort()
+    }
   }, [screen.name])
 
   if (screen.name === 'books') {
     return <Bookshelf initialBooks={screen.books} onExit={notice => setScreen({ name: 'login', notice })} />
   }
-  const load = () => setScreen({ name: 'loading' })
+  const load = () => setScreen({ name: 'loading', starting: false })
   return (
     <>
       <header><div className="bar"><Brand /></div></header>
       {screen.name === 'login' && <Login onLogin={load} notice={screen.notice} />}
-      {screen.name === 'loading' && <main role="status">Carregando biblioteca…</main>}
+      {screen.name === 'loading' && <main className="access">
+        <p role="status">{screen.starting ? 'Iniciando servidor…' : 'Carregando biblioteca…'}</p>
+        {screen.starting && <>
+          <p>Aguardando o servidor ficar disponível. A biblioteca será carregada automaticamente.</p>
+          <button className="outline" onClick={() => setScreen({ name: 'error', message: 'Espera cancelada.' })}>
+            Cancelar espera
+          </button>
+        </>}
+      </main>}
       {screen.name === 'error' && (
         <main className="access">
           <p role="alert">{screen.message}</p>
