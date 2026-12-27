@@ -157,9 +157,22 @@ input {
   color: var(--text);
 }
 input::placeholder { color: var(--muted); }
-.switch { text-align: center; margin-top: 19px; }
-.switch button { color: var(--accent); font-weight: 600; margin-left: 3px; }
-.switch button:hover { text-decoration: underline; }
+.google-login {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 12px;
+  background: #fff;
+  border: 1px solid #747775;
+  border-radius: 8px;
+  color: #1f1f1f;
+  font: 500 14px 'Google Sans', 'Inter Variable', sans-serif;
+  text-decoration: none;
+}
+.google-login:hover { background: #f1f5fb; }
+.google-login img { object-fit: contain; }
+.access [role="alert"] { margin-bottom: 16px; }
 [role="alert"] { color: #ffab91; }
 [role="status"]:not(:empty), .heading + div + [role="alert"] { margin-block: 16px; }
 

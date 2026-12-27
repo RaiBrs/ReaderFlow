@@ -145,7 +145,6 @@ async function request(path: string, options: RequestInit = {}): Promise<unknown
     }
 
     if (response.status === 401) {
-      if (path === '/auth/login') throw new Error('E-mail ou senha inválidos.')
       throw new SessionExpired('Sua sessão expirou. Entre novamente.')
     }
     if (response.status === 403) throw new Error('A sessão mudou. Recarregue a página.')
@@ -153,7 +152,7 @@ async function request(path: string, options: RequestInit = {}): Promise<unknown
       throw new ServerUnavailable('Serviço indisponível. Tente novamente em instantes.')
     }
     if (response.status >= 500) throw new Error('Serviço indisponível. Tente novamente em instantes.')
-    if (response.status === 204 || (path === '/auth/register' && response.status === 201)) return
+    if (response.status === 204) return
 
     const data: unknown = await response.json().catch((error: unknown) => {
       if (options.signal?.aborted) throw error
@@ -182,14 +181,6 @@ async function write(path: string, body?: object, method = 'POST') {
     headers: { 'Content-Type': 'application/json', [csrf.headerName]: csrf.token },
     body: JSON.stringify(body),
   })
-}
-
-export async function login(email: string, password: string) {
-  await write('/auth/login', { email, password })
-}
-
-export async function register(email: string, password: string) {
-  await write('/auth/register', { email, password })
 }
 
 export async function logout() {

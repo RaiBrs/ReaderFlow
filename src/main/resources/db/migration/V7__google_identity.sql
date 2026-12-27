@@ -1,0 +1,2 @@
+ALTER TABLE users ADD COLUMN google_subject VARCHAR(255) UNIQUE;
+ALTER TABLE users ALTER COLUMN password_hash DROP NOT NULL;

@@ -38,16 +38,11 @@ async function api(page: Page, options: ApiOptions = {}) {
       writes.push({ method, path, body: request.postDataJSON(), csrf: request.headers()['x-csrf-token'] })
       if (request.headers()['x-csrf-token'] !== token) return route.fulfill({ status: 403 })
     }
-    if (path === '/api/auth/register') return route.fulfill({ status: 201 })
-    if (path === '/api/auth/login') {
-      const body = request.postDataJSON()
-      if (body.password !== 'correct-password') {
-        return route.fulfill({ status: 401, json: { detail: 'Unauthorized' } })
-      }
+    if (path === '/api/oauth2/authorization/google') {
       authenticated = true
       if (options.booksAfterLogin) books = options.booksAfterLogin
       token = 'after-login'
-      return route.fulfill({ status: 204 })
+      return route.fulfill({ status: 302, headers: { location: '/' } })
     }
     if (!authenticated) return route.fulfill({ status: 401 })
     if (path === '/api/auth/logout') {
@@ -424,8 +419,8 @@ test('sessão expirada ao excluir limpa a biblioteca antes do próximo login', a
   await page.getByRole('dialog').getByRole('button', { name: 'Excluir livro' }).click()
   await expect(page.getByText('Sua sessão expirou. Entre novamente.')).toBeVisible()
   await expect(page.getByText(reading.title)).toHaveCount(0)
-  await credentials(page, 'correct-password')
   await page.getByRole('button', { name: 'Entrar', exact: true }).click()
+  await page.getByRole('link', { name: 'Entrar com Google' }).click()
   await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
   await expect(page.getByRole('listitem')).toHaveCount(1)
   await expect(page.getByRole('listitem')).toContainText(completed.title)
@@ -437,11 +432,6 @@ test('recusa listagem com IDs repetidos antes de oferecer exclusão', async ({ p
   await expect(page.getByRole('alert')).toHaveText('Lista de livros inválida.')
   await expect(page.getByRole('article')).toHaveCount(0)
 })
-
-async function credentials(page: Page, password = 'correct-password') {
-  await page.getByLabel('E-mail').fill('reader@example.com')
-  await page.getByLabel('Senha').fill(password)
-}
 
 test('restaura a sessão, filtra LENDO e mantém concluídos na Biblioteca', async ({ page }) => {
   await api(page)
@@ -455,47 +445,47 @@ test('restaura a sessão, filtra LENDO e mantém concluídos na Biblioteca', asy
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
 
-test('login inválido preserva o formulário e permite tentar novamente', async ({ page }) => {
+test('falha no Google permite tentar novamente sem repetir o login automaticamente', async ({ page }) => {
   const writes = await api(page, { authenticated: false })
+  await page.route('**/api/oauth2/authorization/google', route =>
+    route.fulfill({ status: 302, headers: { location: '/?login=error' } }), { times: 1 })
   await page.goto('/')
-  await credentials(page, 'wrong-password')
-  await page.getByRole('button', { name: 'Entrar', exact: true }).click()
-  await expect(page.getByRole('alert')).toHaveText('E-mail ou senha inválidos.')
-  await page.getByLabel('Senha').fill('correct-password')
-  await page.getByRole('button', { name: 'Entrar', exact: true }).click()
+  const enter = page.getByRole('button', { name: 'Entrar', exact: true })
+  const login = page.getByRole('link', { name: 'Entrar com Google' })
+  await enter.click()
+  await login.click()
+  await expect(page.getByRole('alert')).toContainText('Gmail verificada')
+  await expect(page).toHaveURL('/')
+  await enter.click()
+  await login.click()
   await expect(page.getByRole('heading', { name: 'Em leitura' })).toBeVisible()
-  expect(writes.map(write => write.csrf)).toEqual(['before-login', 'before-login'])
+  expect(writes).toHaveLength(0)
 })
 
-test('cadastro local valida a senha e usa CSRF no cadastro, login e logout', async ({ page }) => {
+test('primeiro acesso com Google abre a biblioteca e o logout usa o CSRF da sessão nova', async ({ page }) => {
   const writes = await api(page, { authenticated: false, books: [] })
   await page.goto('/')
-  await page.getByRole('button', { name: 'Criar conta', exact: true }).click()
-  await credentials(page, 'curta')
-  await page.getByRole('button', { name: 'Criar conta', exact: true }).click()
-  await expect(page.getByLabel('Senha')).toBeFocused()
-  expect(writes).toHaveLength(0)
-  await page.getByLabel('Senha').fill('correct-password')
-  await page.getByRole('button', { name: 'Criar conta', exact: true }).click()
+  await page.getByRole('button', { name: 'Começar', exact: true }).click()
+  const signup = page.getByRole('button', { name: 'Criar conta com Google' })
+  await expect(signup).toBeDisabled()
+  await page.getByText('Termos de uso', { exact: true }).click()
+  await page.getByRole('checkbox').check()
+  await expect(signup).toBeEnabled()
+  await page.getByRole('checkbox').uncheck()
+  await expect(signup).toBeDisabled()
+  await page.getByRole('checkbox').check()
+  await signup.click()
   await expect(page.getByText('Adicione seu primeiro livro para começar.')).toBeVisible()
   await page.getByRole('button', { name: 'Sair', exact: true }).click()
-  await expect(page.getByLabel('Senha')).toBeVisible()
-  expect(writes.map(write => [write.path, write.csrf])).toEqual([
-    ['/api/auth/register', 'before-login'], ['/api/auth/login', 'before-login'],
-    ['/api/auth/logout', 'after-login'],
-  ])
+  await expect(page.getByRole('button', { name: 'Entrar', exact: true })).toBeVisible()
+  expect(writes.map(write => [write.path, write.csrf])).toEqual([['/api/auth/logout', 'after-login']])
 })
 
-test('exibe o limite de tentativas no login sem descartar os campos', async ({ page }) => {
+test('exibe o limite de tentativas no login', async ({ page }) => {
   await api(page, { authenticated: false })
-  await page.route('**/api/auth/login', route => route.fulfill({
-    status: 429, json: { detail: 'Muitas tentativas. Aguarde 15 minutos e tente novamente.' },
-  }))
-  await page.goto('/')
-  await credentials(page)
-  await page.getByRole('button', { name: 'Entrar', exact: true }).click()
+  await page.goto('/?login=limited')
   await expect(page.getByRole('alert')).toContainText('Muitas tentativas')
-  await expect(page.getByLabel('E-mail')).toHaveValue('reader@example.com')
+  await expect(page.getByRole('button', { name: 'Entrar', exact: true })).toBeVisible()
 })
 
 test('biblioteca vazia permite adicionar livro sem autor', async ({ page }) => {
@@ -572,7 +562,7 @@ test('sessão expirada ao salvar volta ao login com aviso', async ({ page }) => 
   await page.getByRole('button', { name: 'Atualizar página de ' + reading.title }).click()
   await page.getByRole('button', { name: 'Salvar', exact: true }).click()
   await expect(page.getByRole('alert')).toHaveText('Sua sessão expirou. Entre novamente.')
-  await expect(page.getByLabel('Senha')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Entrar', exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: reading.title })).toHaveCount(0)
 })
 

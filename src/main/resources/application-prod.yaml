@@ -1,3 +1,10 @@
+spring:
+  security:
+    oauth2:
+      client:
+        registration:
+          google:
+            redirect-uri: "${GOOGLE_REDIRECT_URI:https://readerflow.vercel.app/api/login/oauth2/code/google}"
 server:
   servlet:
     session:

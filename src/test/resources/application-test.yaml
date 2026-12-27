@@ -1,0 +1,3 @@
+GOOGLE_CLIENT_ID: readerflow-test
+GOOGLE_CLIENT_SECRET: test-only
+GOOGLE_REDIRECT_URI: http://localhost:5173/api/login/oauth2/code/google

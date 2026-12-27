@@ -1,0 +1,173 @@
+.welcome {
+  width: min(1280px, 92%);
+  margin-inline: auto;
+}
+
+.welcome header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-block: 24px;
+  border: 0;
+}
+
+.welcome .brand { font-size: 21px; letter-spacing: -.04em; }
+.welcome nav { gap: 24px; }
+.welcome nav button { color: var(--text); font-size: 15px; min-height: 44px; }
+.welcome nav .primary { color: #17110d; }
+.welcome main { width: 100%; max-width: none; margin: 0; }
+.welcome [role="alert"] { margin-bottom: 16px; }
+
+.intro {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  align-items: center;
+  gap: 4%;
+  padding: clamp(30px, 5vw, 72px);
+  background: #ff6b29;
+  color: #211810;
+  border-radius: 18px;
+}
+
+.intro h1 {
+  font: 400 clamp(44px, 5.6vw, 82px)/1.02 Georgia, serif;
+  letter-spacing: -.052em;
+  text-wrap: balance;
+}
+
+.intro p {
+  color: inherit;
+  max-width: 42ch;
+  margin-block: 22px 32px;
+  font-size: clamp(16px, 1.4vw, 19px);
+  line-height: 1.5;
+}
+
+.intro button {
+  background: #211810;
+  color: #fff9ef;
+  padding: 14px 22px;
+  border-radius: 9px;
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.intro button:focus-visible { outline-color: #211810; }
+.intro img {
+  width: 100%;
+  display: block;
+  mask-image: linear-gradient(90deg, transparent, black 2%, black 98%, transparent),
+              linear-gradient(transparent, black 7%, black 94%, transparent);
+  mask-composite: intersect;
+}
+
+.reading-example {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 32px;
+  margin-block: 36px 52px;
+}
+
+.reading-example > div { border-top: 1px solid #514740; padding-top: 20px; }
+.reading-example h2 { font-size: 18px; color: var(--accent); margin-bottom: 8px; }
+.reading-example p { font-size: 16px; line-height: 1.55; max-width: 37ch; }
+
+.welcome dialog, .signup {
+  width: min(460px, calc(100% - 32px));
+  padding: clamp(24px, 4vw, 40px);
+}
+.welcome dialog { text-align: center; }
+.welcome dialog .brand, .signup .brand { justify-content: center; }
+.welcome dialog h2 { margin-block: 28px 22px; }
+.close-login { position: absolute; top: 8px; right: 8px; width: 44px; height: 44px; font-size: 26px; }
+.google-login { width: 100%; justify-content: center; min-height: 48px; }
+.google-login:hover { color: #1f1f1f; }
+.signup { margin: 4vh auto; }
+.signup .back-link { margin-bottom: 24px; }
+.signup h1 { font-size: 34px; margin-block: 20px 10px; }
+.signup h1, .signup > p { text-align: center; }
+.signup form { margin-top: 28px; }
+.signup details { border-bottom: 1px solid #393531; }
+.signup summary { cursor: pointer; padding: 12px 0; font-weight: 500; }
+.signup details p { padding-bottom: 16px; line-height: 1.6; }
+.consent { display: flex; align-items: start; gap: 12px; line-height: 1.6; cursor: pointer; }
+.consent input { width: 20px; height: 20px; flex-shrink: 0; accent-color: var(--orange); margin: 2px 0; }
+.signup button:disabled { cursor: default; background: #dedddb; }
+.signup .google-login:enabled { box-shadow: 0 0 0 2px var(--accent); }
+
+@media (hover: hover) and (pointer: fine) {
+  .welcome nav button:first-child:hover,
+  .signup summary:hover { color: var(--accent); }
+  .intro button:hover { background: #3b2a1d; }
+}
+
+@media (pointer: coarse) {
+  .welcome button, .welcome .google-login, .signup button, .signup summary {
+    -webkit-tap-highlight-color: rgb(255 120 69 / 35%);
+  }
+  .welcome .primary, .intro button {
+    -webkit-tap-highlight-color: rgb(255 255 255 / 35%);
+  }
+}
+
+/* A cor responde ao toque mesmo quando o sistema reduz o movimento. */
+.welcome nav button:first-child:active,
+.signup summary:active { color: var(--accent); }
+.welcome nav .primary:active { background: #ff995f; }
+.intro button:active { background: #493224; }
+.welcome .google-login:active,
+.signup .google-login:enabled:active { background: #dce6f5; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .welcome button, .welcome .google-login, .signup button, .signup summary {
+    transition: color 180ms ease, background-color 180ms ease, opacity 180ms ease,
+                box-shadow 180ms ease, translate 180ms ease;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .welcome .primary:hover, .intro button:hover,
+    .welcome .google-login:hover, .signup .google-login:enabled:hover {
+      translate: 0 -2px;
+    }
+  }
+
+  .welcome button:active, .welcome .google-login:active, .signup button:enabled:active {
+    translate: 0 1px;
+    transition-duration: 80ms;
+  }
+
+  /* A leitura começa pelo título, seguida do caderno e do exemplo. */
+  .intro > div { animation: rise-in 820ms ease-out; }
+  .intro img { animation: notebook-in 1s ease-out 160ms backwards; }
+  .reading-example { animation: rise-in 800ms ease-out 320ms backwards; }
+  .signup { animation: rise-in 620ms ease-out; }
+  .welcome dialog[open] { animation: rise-in 480ms ease-out; }
+  .welcome dialog[open]::backdrop { animation: dim-page 480ms ease-out; }
+}
+
+@keyframes notebook-in {
+  from { opacity: 0; translate: 0 14px; rotate: -3deg; }
+}
+
+@keyframes rise-in {
+  from { opacity: 0; translate: 0 10px; }
+}
+
+@keyframes dim-page {
+  from { opacity: 0; }
+}
+
+@media (max-width: 720px) {
+  .welcome header { padding-block: 16px; }
+  .welcome .brand { font-size: 18px; gap: 6px; }
+  .welcome nav { gap: 14px; }
+  .welcome nav button { font-size: 14px; padding-inline: 10px; }
+  .intro, .reading-example { grid-template-columns: 1fr; gap: 20px; }
+  .intro { padding: 28px 22px 16px; }
+  .intro h1 { font-size: clamp(36px, 9vw, 55px); }
+  .intro p { margin-block: 16px 22px; }
+  .intro img { max-width: 330px; justify-self: center; }
+  .reading-example { margin-block: 24px; }
+}

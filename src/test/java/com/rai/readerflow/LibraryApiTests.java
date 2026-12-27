@@ -9,10 +9,16 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.context.annotation.Import;
+import org.springframework.web.util.UriComponentsBuilder;
+import org.springframework.web.util.UriUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -21,16 +27,18 @@ import java.util.concurrent.TimeUnit;
 import static org.hamcrest.Matchers.hasSize;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+@ActiveProfiles("test")
+@Import(GoogleTestProvider.class)
 @SpringBootTest
 @AutoConfigureMockMvc
 class LibraryApiTests {
     private static final String BOOKS = "/api/books";
-    private static final String PASSWORD = "readerflow-test-password";
+    private static final String GOOGLE = "/api/oauth2/authorization/google";
+    private static final String CALLBACK = "/api/login/oauth2/code/google";
 
     @Autowired
     private MockMvc mvc;
@@ -40,8 +48,8 @@ class LibraryApiTests {
 
     @Test
     void connectsOnlyOwnedHighlightsAndRemovesLinksOnCascade() throws Exception {
-        Client owner = registerAndLogin();
-        Client other = registerAndLogin();
+        Client owner = googleLogin();
+        Client other = googleLogin();
         String firstBook = createBook(owner, "Monte Cristo", 100);
         String secondBook = createBook(owner, "Dom Casmurro", 200);
         String otherBook = createBook(other, "Livro privado", 100);
@@ -93,8 +101,8 @@ class LibraryApiTests {
 
     @Test
     void linksOnlyOwnedBooksAndDeletesOnlyTheSelectedMap() throws Exception {
-        Client owner = registerAndLogin();
-        Client other = registerAndLogin();
+        Client owner = googleLogin();
+        Client other = googleLogin();
         String book = createBook(owner, "Monte Cristo", 100);
         String first = createHighlight(owner, book);
         String second = createHighlight(owner, book);
@@ -141,7 +149,7 @@ class LibraryApiTests {
 
     @Test
     void followsTwoBooksAndPreservesHighlightsAfterCompletion() throws Exception {
-        Client reader = registerAndLogin();
+        Client reader = googleLogin();
         String firstBook = createBook(reader, "O Conde de Monte Cristo", 1000);
         String secondBook = createBook(reader, "Dom Casmurro", 200);
         mvc.perform(request(get(BOOKS), reader))
@@ -197,8 +205,8 @@ class LibraryApiTests {
 
     @Test
     void listsAndDeletesOnlyTheAuthenticatedReadersCopy() throws Exception {
-        Client first = registerAndLogin();
-        Client second = registerAndLogin();
+        Client first = googleLogin();
+        Client second = googleLogin();
         String firstBook = createBook(first, "Mesmo título", 100);
         String secondBook = createBook(second, "Mesmo título", 200);
 
@@ -220,8 +228,8 @@ class LibraryApiTests {
 
     @Test
     void isolatesAccountsAndChecksHighlightBelongsToTheBookInThePath() throws Exception {
-        Client owner = registerAndLogin();
-        Client stranger = registerAndLogin();
+        Client owner = googleLogin();
+        Client stranger = googleLogin();
         String ownedBook = createBook(owner, "Livro privado", 100);
         String otherBook = createBook(owner, "Outro livro", 100);
         MvcResult created = mvc.perform(json(post(ownedBook + "/highlights"), owner, """
@@ -256,7 +264,7 @@ class LibraryApiTests {
 
     @Test
     void validatesTheFinalHighlightAfterApplyingAPatch() throws Exception {
-        Client reader = registerAndLogin();
+        Client reader = googleLogin();
         String passages = createBook(reader, "Livro de uma página", 1) + "/highlights";
         mvc.perform(json(post(passages), reader, """
                 {"page":0,"content":"Texto válido"}
@@ -281,7 +289,7 @@ class LibraryApiTests {
 
     @Test
     void requiresCsrfAndInvalidatesTheSessionAtLogout() throws Exception {
-        Client reader = registerAndLogin();
+        Client reader = googleLogin();
         mvc.perform(get(BOOKS)).andExpect(status().isUnauthorized());
         mvc.perform(post(BOOKS).session(reader.session())).andExpect(status().isForbidden());
         mvc.perform(request(post("/api/auth/logout"), reader)).andExpect(status().isNoContent());
@@ -290,7 +298,7 @@ class LibraryApiTests {
 
     @Test
     void cannotReduceTotalAndCreateAnOutOfRangeHighlightConcurrently() throws Exception {
-        Client reader = registerAndLogin();
+        Client reader = googleLogin();
         String book = createBook(reader, "Edição em revisão", 100);
         CountDownLatch start = new CountDownLatch(1);
 
@@ -323,7 +331,7 @@ class LibraryApiTests {
             "{\"currentPage\":2147483648}", "{\"currentPage\":1,\"ownerId\":\"another-account\"}"
     })
     void rejectsInvalidProgressJsonAndPreservesStoredProgress(String body) throws Exception {
-        Client reader = registerAndLogin();
+        Client reader = googleLogin();
         String book = createBook(reader, "Limites", 100);
         mvc.perform(json(patch(book + "/progress"), reader, "{\"currentPage\":42}"))
                 .andExpect(status().isOk());
@@ -342,14 +350,14 @@ class LibraryApiTests {
             "{\"title\":\"Livro\",\"totalPages\":100,\"status\":\"CONCLUIDO\"}"
     })
     void rejectsInvalidBookJsonWithoutCreatingARecord(String body) throws Exception {
-        Client reader = registerAndLogin();
+        Client reader = googleLogin();
         mvc.perform(json(post(BOOKS), reader, body)).andExpect(status().isBadRequest());
         mvc.perform(request(get(BOOKS), reader)).andExpect(jsonPath("$", hasSize(0)));
     }
 
     @Test
     void partialEditsPreserveOmittedFieldsAndAllowClearingAuthor() throws Exception {
-        Client reader = registerAndLogin();
+        Client reader = googleLogin();
         String book = createBook(reader, "Livro", 100);
         mvc.perform(json(patch(book), reader, "{\"author\":\"Autor\"}")).andExpect(status().isOk());
         mvc.perform(json(patch(book), reader, "{\"title\":\"Novo título\"}"))
@@ -363,87 +371,89 @@ class LibraryApiTests {
 
     @Test
     void rotatesSessionAndRejectsThePreLoginCsrfToken() throws Exception {
-        Client reader = registerAndLogin();
-        String previousId = reader.session().getId();
-        // Usa uma sessão já existente para verificar a troca do token e do ID no login.
-        String email = UUID.randomUUID() + "@example.com";
-        completeRegistration(reader, email);
-        mvc.perform(json(post("/api/auth/login"), reader, """
-                {"email":"%s","password":"%s"}
-                """.formatted(email, PASSWORD)).with(request -> {
-                    // MockMvc precisa simular também a sessão válida enviada pelo navegador.
-                    request.setRequestedSessionId(previousId);
-                    request.setRequestedSessionIdValid(true);
-                    return request;
-                })).andExpect(status().isNoContent());
-        assertNotEquals(previousId, reader.session().getId());
-        mvc.perform(json(post(BOOKS), reader, "{\"title\":\"Livro\",\"totalPages\":10}"))
+        Client anonymous = csrf(null);
+        String previousId = anonymous.session().getId();
+        String identity = UUID.randomUUID().toString();
+        login(anonymous, identity, identity + "@gmail.com", true).andExpect(redirectedUrl("/"));
+        assertNotEquals(previousId, anonymous.session().getId());
+        mvc.perform(json(post(BOOKS), anonymous, "{\"title\":\"Livro\",\"totalPages\":10}"))
                 .andExpect(status().isForbidden());
-        Client refreshed = csrf(reader.session());
-        createBook(refreshed, "Livro", 10);
+        createBook(csrf(anonymous.session()), "Livro", 10);
     }
 
     @Test
-    void duplicateEmailCannotReplaceTheExistingPassword() throws Exception {
+    void rejectsManualLoginAndRegistrationEvenWithCsrf() throws Exception {
         Client anonymous = csrf(null);
-        String email = UUID.randomUUID() + "@example.com";
-        completeRegistration(anonymous, email);
-        mvc.perform(json(post("/api/auth/register"), anonymous, """
-                {"email":"%s","password":"outra-senha-comprida"}
-                """.formatted(email.toUpperCase(java.util.Locale.ROOT)))).andExpect(status().isConflict());
-        mvc.perform(json(post("/api/auth/login"), anonymous, """
-                {"email":"%s","password":"%s"}
-                """.formatted(email, PASSWORD))).andExpect(status().isNoContent());
-    }
-
-    @Test
-    void registrationRejectsPasswordsOutsideTheAllowedLength() throws Exception {
-        Client anonymous = csrf(null);
-        String email = UUID.randomUUID() + "@example.com";
-        mvc.perform(registrationRequest(anonymous, email, "curta")).andExpect(status().isBadRequest());
-        mvc.perform(registrationRequest(anonymous, email, "a".repeat(129))).andExpect(status().isBadRequest());
-        assertEquals(0L, database.sql("SELECT count(*) FROM users WHERE email = :email")
-                .param("email", email).query(Long.class).single());
-    }
-
-    @Test
-    void loginLimitsTheNormalizedEmailAcrossDifferentAddressesAndResetsAfterTheWindow() throws Exception {
-        Client first = csrf(null);
-        Client other = csrf(null);
-        String email = UUID.randomUUID() + "@example.com";
-        completeRegistration(first, email);
-        for (int index = 0; index < 8; index++) {
-            mvc.perform(loginRequest(first, email, "senha-incorreta")).andExpect(status().isUnauthorized());
+        for (String path : new String[]{"/api/auth/login", "/api/auth/register"}) {
+            mvc.perform(json(post(path), anonymous, "{}")).andExpect(status().isUnauthorized());
         }
-        mvc.perform(loginRequest(other, email.toUpperCase(java.util.Locale.ROOT), PASSWORD))
-                .andExpect(status().isTooManyRequests());
+    }
+
+    @Test
+    void rejectsUnverifiedOrNonGmailIdentitiesAndDoesNotTakeOverLegacyAccounts() throws Exception {
+        String email = UUID.randomUUID() + "@gmail.com";
+        database.sql("INSERT INTO users (id, email, password_hash) VALUES (:id, :email, 'legacy')")
+                .param("id", UUID.randomUUID()).param("email", email).update();
+        for (String address : new String[]{email, "other@example.com", "user@gmail.com.example"}) {
+            Client anonymous = csrf(null);
+            login(anonymous, UUID.randomUUID().toString(), address, true).andExpect(redirectedUrl("/?login=error"));
+            mvc.perform(request(get(BOOKS), anonymous)).andExpect(status().isUnauthorized());
+        }
+        login(csrf(null), UUID.randomUUID().toString(), "unverified@gmail.com", false)
+                .andExpect(redirectedUrl("/?login=error"));
+    }
+
+    @Test
+    void explicitlyLinkedLegacyAccountKeepsItsOriginalLibrary() throws Exception {
+        UUID owner = UUID.randomUUID();
+        String subject = UUID.randomUUID().toString();
+        String email = subject + "@gmail.com";
+        database.sql("INSERT INTO users (id, email, password_hash) VALUES (:id, :email, 'legacy')")
+                .param("id", owner).param("email", email).update();
         database.sql("""
-                UPDATE auth_attempts SET window_expires_at = CURRENT_TIMESTAMP
-                WHERE scope = 'login-email' AND subject = :email
-                """).param("email", email).update();
-        mvc.perform(loginRequest(other, email, PASSWORD)).andExpect(status().isNoContent());
+                INSERT INTO books (id, owner_id, title, total_pages, current_page)
+                VALUES (:id, :owner, 'Livro antigo', 10, 4)
+                """)
+                .param("id", UUID.randomUUID()).param("owner", owner).update();
+        database.sql("UPDATE users SET google_subject = :subject WHERE id = :id AND google_subject IS NULL")
+                .param("subject", subject).param("id", owner).update();
+
+        Client reader = csrf(null);
+        login(reader, subject, email, true).andExpect(redirectedUrl("/"));
+        mvc.perform(request(get(BOOKS), reader))
+                .andExpect(jsonPath("$[0].title").value("Livro antigo"))
+                .andExpect(jsonPath("$[0].currentPage").value(4));
     }
 
     @Test
-    void registrationLimitsBothTheEmailAndTheAddress() throws Exception {
+    void sameGoogleIdentityRestoresTheLibraryAndAnotherIdentityCannotUseItsEmail() throws Exception {
+        String identity = UUID.randomUUID().toString();
+        String email = identity + "@gmail.com";
         Client first = csrf(null);
-        Client other = csrf(null);
-        String email = UUID.randomUUID() + "@example.com";
-        completeRegistration(first, email);
-        for (int index = 0; index < 2; index++) {
-            mvc.perform(registrationRequest(first, email, PASSWORD)).andExpect(status().isConflict());
+        login(first, identity, email, true).andExpect(redirectedUrl("/"));
+        createBook(csrf(first.session()), "Livro", 20);
+        Client again = csrf(null);
+        login(again, identity, email, true).andExpect(redirectedUrl("/"));
+        mvc.perform(request(get(BOOKS), again)).andExpect(jsonPath("$[0].title").value("Livro"));
+        login(csrf(null), UUID.randomUUID().toString(), email, true).andExpect(redirectedUrl("/?login=error"));
+        assertEquals(1L, database.sql("SELECT count(*) FROM users WHERE google_subject = :subject AND password_hash IS NULL")
+                .param("subject", identity).query(Long.class).single());
+    }
+
+    @Test
+    void rejectsAnUnsolicitedCallbackAndLimitsLoginStarts() throws Exception {
+        Client anonymous = csrf(null);
+        mvc.perform(request(get(CALLBACK).param("code", "fake").param("state", "wrong"), anonymous))
+                .andExpect(redirectedUrl("/?login=error"));
+        for (int i = 0; i < 50; i++) {
+            mvc.perform(request(get(GOOGLE), anonymous)).andExpect(status().isFound());
         }
-        mvc.perform(registrationRequest(other, email, PASSWORD)).andExpect(status().isTooManyRequests());
-        for (int index = 0; index < 7; index++) {
-            completeRegistration(first, UUID.randomUUID() + "@example.com");
-        }
-        mvc.perform(registrationRequest(first, UUID.randomUUID() + "@example.com", PASSWORD))
-                .andExpect(status().isTooManyRequests());
+        mvc.perform(request(get(GOOGLE), anonymous)).andExpect(redirectedUrl("/?login=limited"));
     }
 
     @Test
     void rejectsOversizedBookFieldsThroughTheApiWithoutChangingStoredData() throws Exception {
-        Client reader = registerAndLogin();
+        Client reader = googleLogin();
         String title = "T".repeat(300);
         String author = "A".repeat(200);
         String book = mvc.perform(json(post(BOOKS), reader,
@@ -467,7 +477,7 @@ class LibraryApiTests {
 
     @Test
     void rejectsOversizedHighlightContentThroughTheApiWithoutChangingStoredData() throws Exception {
-        Client reader = registerAndLogin();
+        Client reader = googleLogin();
         String book = createBook(reader, "Livro", 100);
         String highlights = book + "/highlights";
         String content = "A".repeat(10_000);
@@ -486,39 +496,27 @@ class LibraryApiTests {
                 .andExpect(jsonPath("$[0].page").isEmpty());
     }
 
-    private void completeRegistration(Client client, String email) throws Exception {
-        mvc.perform(registrationRequest(client, email, PASSWORD)).andExpect(status().isCreated())
-                .andExpect(content().string(""));
-    }
-
-    private static MockHttpServletRequestBuilder registrationRequest(Client client, String email, String password) {
-        return json(post("/api/auth/register"), client, """
-                {"email":"%s","password":"%s"}
-                """.formatted(email, password));
-    }
-
-    private static MockHttpServletRequestBuilder loginRequest(Client client, String email, String password) {
-        return json(post("/api/auth/login"), client, """
-                {"email":"%s","password":"%s"}
-                """.formatted(email, password));
-    }
-
-    private Client registerAndLogin() throws Exception {
+    private Client googleLogin() throws Exception {
         Client anonymous = csrf(null);
-        String email = UUID.randomUUID() + "@example.com";
-        completeRegistration(anonymous, email);
-        assertNull(anonymous.session().getAttribute("SPRING_SECURITY_CONTEXT"));
-        assertNotEquals(PASSWORD, database.sql("SELECT password_hash FROM users WHERE email = :email")
-                .param("email", email).query(String.class).single());
+        String identity = UUID.randomUUID().toString();
+        login(anonymous, identity, identity + "@gmail.com", true).andExpect(redirectedUrl("/"));
+        return csrf(anonymous.session());
+    }
 
-        mvc.perform(json(post("/api/auth/login"), anonymous, """
-                {"email":"%s","password":"senha-incorreta"}
-                """.formatted(email))).andExpect(status().isUnauthorized());
-
-        MvcResult login = mvc.perform(json(post("/api/auth/login"), anonymous, """
-                {"email":"%s","password":"%s"}
-                """.formatted(email, PASSWORD))).andExpect(status().isNoContent()).andReturn();
-        return csrf((MockHttpSession) login.getRequest().getSession(false));
+    private ResultActions login(
+            Client anonymous, String subject, String email, boolean verified) throws Exception {
+        String redirect = mvc.perform(request(get(GOOGLE), anonymous))
+                .andExpect(status().isFound()).andReturn().getResponse().getHeader("Location");
+        var query = UriComponentsBuilder.fromUriString(redirect).build().getQueryParams();
+        String sessionId = anonymous.session().getId();
+        return mvc.perform(request(get(CALLBACK), anonymous)
+                .param("state", UriUtils.decode(query.getFirst("state"), StandardCharsets.UTF_8))
+                .param("code", subject + ":" + email + ":" + verified)
+                .with(request -> {
+                    request.setRequestedSessionId(sessionId);
+                    request.setRequestedSessionIdValid(true);
+                    return request;
+                }));
     }
 
     private Client csrf(MockHttpSession session) throws Exception {

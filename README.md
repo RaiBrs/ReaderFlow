@@ -16,7 +16,7 @@
 
 | Área | Funcionalidades |
 | --- | --- |
-| **Conta** | Cadastro em desenvolvimento, login e logout por sessão. O cadastro público fica fechado em produção. |
+| **Conta** | Página de boas-vindas, acesso com Google, criação de conta com Gmail verificado e logout por sessão. |
 | **Biblioteca** | Cadastro, consulta, edição e exclusão com confirmação. A grade usa duas colunas quando há espaço e uma em telas estreitas. |
 | **Progresso** | Atualização da página atual, com percentual, páginas restantes e status calculados pela API. |
 | **Destaques** | Cadastro, consulta, edição e exclusão de páginas marcadas, anotações e citações, inclusive em livros concluídos. |
@@ -26,7 +26,11 @@
 
 **Pré-requisitos** · Git, Java 25, Maven, Node.js 22.12 ou superior e um banco PostgreSQL dedicado. Use PowerShell 7 para os comandos abaixo.
 
-Crie o banco `ReaderFlow` no PostgreSQL com um usuário que possa aplicar as migrações. Em seguida, clone o repositório e inicie o backend.
+Crie o banco `ReaderFlow` no PostgreSQL com um usuário que possa aplicar as migrações. No [Google Cloud](https://console.cloud.google.com/auth/clients), configure a tela de consentimento e crie um cliente OAuth do tipo **Aplicativo da Web**. Se o app estiver em teste, inclua o Gmail que fará o login entre os usuários de teste.
+
+Cadastre a URI de redirecionamento `http://localhost:5173/api/login/oauth2/code/google`. Acesse o frontend pelo endereço `http://localhost:5173` para que o navegador envie o mesmo cookie na ida e na volta. O Vite encaminha os dois caminhos de autenticação por `/api`.
+
+Em seguida, clone o repositório e inicie o backend.
 
 ```powershell
 git clone https://github.com/RaiBrs/ReaderFlow.git
@@ -34,6 +38,8 @@ Set-Location ReaderFlow
 $env:DB_URL = 'jdbc:postgresql://localhost:5432/ReaderFlow'
 $env:DB_USERNAME = Read-Host 'Usuário do PostgreSQL'
 $env:DB_PASSWORD = Read-Host -MaskInput 'Senha do PostgreSQL'
+$env:GOOGLE_CLIENT_ID = Read-Host 'ID do cliente OAuth'
+$env:GOOGLE_CLIENT_SECRET = Read-Host -MaskInput 'Segredo do cliente OAuth'
 mvn.cmd spring-boot:run
 ```
 
@@ -55,7 +61,7 @@ Abra o endereço local exibido pelo Vite, normalmente [localhost:5173](http://lo
 
 ### Percurso de uso
 
-1. Em desenvolvimento, use **Criar conta** e informe seu endereço e uma senha de 15 a 128 caracteres. Em produção, entre com uma conta existente. Na **Biblioteca**, adicione um livro e clique no título para atualizar a página. O livro aparece em **Em leitura** enquanto a página atual estiver entre a primeira e a penúltima.
+1. Na página inicial, selecione **Entrar** e depois **Entrar com Google**. Para criar uma conta, escolha **Começar**, leia os termos e o aviso de privacidade, marque o aceite e selecione **Criar conta com Google**. Na **Biblioteca**, adicione um livro e clique no título para atualizar a página. O livro aparece em **Em leitura** enquanto a página atual estiver entre a primeira e a penúltima.
 2. Em **Em leitura**, use **Atualizar página** ou **Destaques** no cartão do livro. Para editar ou excluir o livro, use as ações disponíveis na **Biblioteca**.
 3. Em **+ Novo destaque**, informe a página, escreva uma anotação ou citação, ou preencha os dois campos.
 4. Abra **Mapas** na navegação. Selecione um cartão ou use **+ Novo mapa**. Use **Editar** para alterar o nome ou o livro principal.
@@ -65,14 +71,35 @@ Na galeria, os mapas aparecem em três colunas no desktop, duas em telas médias
 
 Os mapas e as ligações são privados e ficam no PostgreSQL. **Excluir** pede confirmação e remove apenas o mapa e suas conexões. Excluir um destaque remove suas ligações. Se você excluir o livro principal, o mapa continua disponível sem esse vínculo. A migração V3 reuniu as ligações anteriores aos mapas nomeados em **Conexões existentes**.
 
+## Página de boas-vindas
+
+O caderno com a Lua e Saturno ilustra um exemplo de leitura em três etapas. O leitor registra uma observação, formula uma pergunta e conecta a ideia a um capítulo sobre órbitas. No celular, os exemplos aparecem em uma coluna.
+
+O [CSS da página](frontend/src/welcome.css) controla a entrada gradual do texto e da ilustração, o realce ao toque e as transições dos botões. Com a redução de movimento ativada no sistema, os elementos aparecem imediatamente. A janela de entrada usa o diálogo nativo do navegador, com fechamento por Esc e retorno do foco ao botão **Entrar**.
+
+Os textos de termos e privacidade são rascunhos. A caixa de aceite habilita o botão de cadastro apenas na interface. O servidor ainda não registra o aceite. Os dois caminhos usam o mesmo fluxo do Google, que cria uma conta no primeiro acesso de um Gmail verificado sem cadastro anterior.
+
 ## Sessão e CSRF
 
-1. **Obtenha um token.** Chame `GET /api/auth/csrf` e guarde o cookie de sessão. A resposta JSON traz `headerName` e `token`.
-2. **Cadastre-se em desenvolvimento.** Envie `email` e `password` em `POST /api/auth/register` com o cookie e o cabeçalho CSRF. O cadastro retorna `201`. Em produção, a mesma operação é rejeitada com `403` para uma requisição com CSRF válido.
-3. **Entre.** Envie `email` e `password` em `POST /api/auth/login`, com o cookie e o cabeçalho CSRF.
-4. **Use a sessão autenticada.** Após o login, use o cookie atualizado e busque um novo token. Envie o cookie nas rotas privadas e o cabeçalho CSRF nas operações de escrita, inclusive `POST /api/auth/logout`.
+1. **Entre pelo navegador.** Acesse `GET /api/oauth2/authorization/google`. O Spring Security inicia o OpenID Connect com os escopos `openid` e `email`, confere o retorno em `/api/login/oauth2/code/google` e renova a sessão.
+2. **Consulte a biblioteca.** O backend usa o identificador permanente do Google (`sub`) para localizar o UUID do leitor. O navegador recebe o cookie de sessão e volta à página inicial.
+3. **Envie alterações com CSRF.** Consulte `GET /api/auth/csrf` após o login. Use o cookie da sessão e o cabeçalho indicado por `headerName` com o valor de `token`, inclusive ao sair por `POST /api/auth/logout`.
 
-Os limites usam janelas de 15 minutos. O login permite 8 tentativas por e-mail e 50 por endereço IP. O cadastro em desenvolvimento permite 3 tentativas por e-mail e 10 por endereço IP. Ao exceder um limite, a API retorna `429`. Em deploy atrás de proxy, configure o servidor para aceitar a origem do cliente apenas de proxies confiáveis. Sem essa configuração, o limite usa o endereço da conexão direta.
+A aplicação limita o início do login a 50 tentativas por endereço de conexão em 15 minutos. No limite, a tela orienta a aguardar. Em produção, o proxy pode compartilhar o mesmo endereço entre leitores.
+
+### Contas anteriores à migração V7
+
+Antes de trocar a autenticação em produção, teste o vínculo em uma cópia do banco. Confira o UUID do leitor, o livro e a página atual após o login. Aplique a V7 e confirme o vínculo das contas existentes antes de substituir o login por senha.
+
+O cadastro antigo aceitava endereços sem verificação. Para preservar o acesso, confirme a titularidade da conta antiga e obtenha o `sub` de um ID token validado do Google antes de vincular uma conta. A coincidência do e-mail é insuficiente. O acesso com o mesmo e-mail e um identificador desconhecido é recusado.
+
+O vínculo administrativo deve atualizar a linha existente pelo UUID, em uma transação, com parâmetros vinculados. Confirme que apenas uma linha foi atualizada. O UUID original mantém os livros, destaques e mapas associados. Os hashes antigos permanecem inativos e o login com senha foi removido.
+
+```sql
+UPDATE users
+SET google_subject = :verified_google_subject
+WHERE id = :existing_user_uuid AND google_subject IS NULL;
+```
 
 ## Preparação para produção
 
@@ -94,7 +121,7 @@ Na Vercel, configure a raiz do projeto como `frontend`. O [rewrite](frontend/ver
 
 O mesmo arquivo define `Content-Security-Policy: frame-ancestors 'none'` e `X-Frame-Options: DENY` para impedir que o site seja incorporado em frames. Esses cabeçalhos entram em vigor após publicar uma nova versão na Vercel; o servidor local do Vite não aplica essa configuração.
 
-O perfil `prod` mantém o cookie de sessão com `Secure`, `HttpOnly` e `SameSite=Lax`. Uma instalação com banco vazio precisa de uma conta provisionada administrativamente antes do primeiro login. O cadastro público permanece fechado.
+O perfil `prod` mantém o cookie de sessão com `Secure`, `HttpOnly` e `SameSite=Lax`. Configure `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET` no Render e autorize `https://readerflow.vercel.app/api/login/oauth2/code/google` no Google Cloud. Para outro domínio, configure também `GOOGLE_REDIRECT_URI` com o endereço completo. Mantenha o segredo no backend. O acesso de novas contas depende da audiência configurada no Google Cloud.
 
 ## ✓ Testes
 
@@ -104,7 +131,7 @@ Aponte as variáveis de conexão para um PostgreSQL de teste. A suíte aplica as
 mvn.cmd verify
 ```
 
-A cobertura inclui autenticação, isolamento entre contas, cálculo de progresso, limites dos destaques, exclusão em cascata, renomeação e separação de ligações por mapa.
+O perfil de teste usa credenciais fictícias e simula a troca do código e a decodificação do token. A cobertura inclui autenticação, isolamento entre contas, cálculo de progresso, limites dos destaques, exclusão em cascata, renomeação e separação de ligações por mapa.
 
 Os testes unitários de serviço executam as regras com repositórios simulados. Para rodá-los sem banco, use `mvn.cmd "-Dtest=*ServiceTests" test`. Para a suíte completa, configure `DB_URL`, `DB_USERNAME` e `DB_PASSWORD` para um banco exclusivo de testes antes de executar `mvn.cmd verify`.
 

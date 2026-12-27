@@ -16,19 +16,13 @@ public class User {
     @Column(nullable = false, unique = true, columnDefinition = "text")
     private String email;
 
-    @Column(nullable = false)
-    private String passwordHash;
+    @Column(unique = true)
+    private String googleSubject;
 
     protected User() {}
-
-    public User(String name, String email, String passwordHash) {
-        this.name = name;
-        this.email = email;
-        this.passwordHash = passwordHash;
-    }
 
     public UUID id() { return id; }
     public String name() { return name; }
     public String email() { return email; }
-    public String passwordHash() { return passwordHash; }
+    public String googleSubject() { return googleSubject; }
 }

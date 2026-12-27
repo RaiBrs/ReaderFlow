@@ -1,6 +1,15 @@
 spring:
   application:
     name: readerflow
+  security:
+    oauth2:
+      client:
+        registration:
+          google:
+            client-id: "${GOOGLE_CLIENT_ID}"
+            client-secret: "${GOOGLE_CLIENT_SECRET}"
+            scope: openid,email
+            redirect-uri: "${GOOGLE_REDIRECT_URI:http://localhost:5173/api/login/oauth2/code/google}"
   datasource:
     url: "${DB_URL:jdbc:postgresql://localhost:5432/ReaderFlow}"
     username: "${DB_USERNAME}"
