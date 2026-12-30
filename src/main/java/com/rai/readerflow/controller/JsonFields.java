@@ -2,6 +2,7 @@ package com.rai.readerflow.controller;
 
 import com.rai.readerflow.exception.ApiException;
 
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 
@@ -14,7 +15,17 @@ final class JsonFields {
         }
     }
 
-    static String text(Map<String, Object> body, String field, boolean required) {
+    static Map<?, ?> expected(Map<String, Object> body) {
+        Set<String> changed = new HashSet<>(body.keySet());
+        changed.remove("expected");
+        if (changed.isEmpty() || !(body.get("expected") instanceof Map<?, ?> expected)
+                || !expected.keySet().equals(changed)) {
+            throw ApiException.invalid("Informe em expected o valor original de cada campo alterado.");
+        }
+        return expected;
+    }
+
+    static String text(Map<?, ?> body, String field, boolean required) {
         Object value = body.get(field);
         if (value instanceof String text) {
             return text;
@@ -25,7 +36,7 @@ final class JsonFields {
         throw ApiException.invalid(field + " deve ser um texto.");
     }
 
-    static Integer integer(Map<String, Object> body, String field, boolean required) {
+    static Integer integer(Map<?, ?> body, String field, boolean required) {
         Object value = body.get(field);
         // O tipo bruto do JSON distingue números inteiros, frações e strings.
         if (value instanceof Integer integer) {

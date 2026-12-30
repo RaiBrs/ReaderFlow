@@ -43,21 +43,26 @@ public class BookController {
 
     @PatchMapping("/{bookId}")
     BookData.Response update(Principal principal, @PathVariable UUID bookId, @RequestBody Map<String, Object> body) {
-        JsonFields.allowOnly(body, "title", "author", "totalPages");
-        BookData.Patch patch = new BookData.Patch(
+        JsonFields.allowOnly(body, "title", "author", "totalPages", "expected");
+        BookData.Patch patch = new BookData.Patch(fields(body), fields(JsonFields.expected(body)),
+                body.containsKey("author"));
+        return books.update(UUID.fromString(principal.getName()), bookId, patch);
+    }
+
+    private static BookData.Fields fields(Map<?, ?> body) {
+        return new BookData.Fields(
                 JsonFields.text(body, "title", body.containsKey("title")),
-                body.containsKey("author"),
                 JsonFields.text(body, "author", false),
                 JsonFields.integer(body, "totalPages", body.containsKey("totalPages")));
-        return books.update(UUID.fromString(principal.getName()), bookId, patch);
     }
 
     @PatchMapping("/{bookId}/progress")
     BookData.Response updateProgress(
             Principal principal, @PathVariable UUID bookId, @RequestBody Map<String, Object> body) {
-        JsonFields.allowOnly(body, "currentPage");
+        JsonFields.allowOnly(body, "currentPage", "expected");
         return books.updateProgress(
-                UUID.fromString(principal.getName()), bookId, JsonFields.integer(body, "currentPage", true));
+                UUID.fromString(principal.getName()), bookId, JsonFields.integer(body, "currentPage", true),
+                JsonFields.integer(JsonFields.expected(body), "currentPage", true));
     }
 
     @DeleteMapping("/{bookId}")

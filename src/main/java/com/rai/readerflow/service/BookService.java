@@ -4,12 +4,14 @@ import com.rai.readerflow.dto.BookData;
 import com.rai.readerflow.dto.BookData.ReadingStatus;
 import com.rai.readerflow.entity.Book;
 import com.rai.readerflow.exception.ApiException;
+import com.rai.readerflow.exception.BookEditConflict;
 import com.rai.readerflow.repository.BookRepository;
 import com.rai.readerflow.repository.HighlightRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -45,9 +47,17 @@ public class BookService {
     @Transactional
     public BookData.Response update(UUID ownerId, UUID bookId, BookData.Patch patch) {
         Book book = lockBook(ownerId, bookId);
-        String title = patch.title() == null ? book.title() : patch.title();
-        String author = patch.authorProvided() ? patch.author() : book.author();
-        int totalPages = patch.totalPages() == null ? book.totalPages() : patch.totalPages();
+        BookData.Fields changes = patch.changes();
+        BookData.Fields expected = patch.expected();
+        if ((changes.title() != null && !book.title().equals(expected.title()))
+                || (patch.authorProvided() && !Objects.equals(book.author(), expected.author()))
+                || (changes.totalPages() != null && !Objects.equals(book.totalPages(), expected.totalPages()))) {
+            throw new BookEditConflict(response(book));
+        }
+
+        String title = changes.title() == null ? book.title() : changes.title();
+        String author = patch.authorProvided() ? changes.author() : book.author();
+        int totalPages = changes.totalPages() == null ? book.totalPages() : changes.totalPages();
         validateTitle(title);
         validateAuthor(author);
         validateTotal(totalPages);
@@ -66,8 +76,11 @@ public class BookService {
     }
 
     @Transactional
-    public BookData.Response updateProgress(UUID ownerId, UUID bookId, int page) {
+    public BookData.Response updateProgress(UUID ownerId, UUID bookId, int page, int expectedPage) {
         Book book = lockBook(ownerId, bookId);
+        if (book.currentPage() != expectedPage) {
+            throw new BookEditConflict(response(book));
+        }
         if (page < 0 || page > book.totalPages()) {
             throw ApiException.invalid("currentPage deve estar entre 0 e " + book.totalPages() + ".");
         }

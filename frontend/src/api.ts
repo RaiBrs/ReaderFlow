@@ -11,6 +11,12 @@ export interface Book {
 
 export class SessionExpired extends Error {}
 
+export class BookEditConflict extends Error {
+  constructor(message: string, readonly current: Book) {
+    super(message)
+  }
+}
+
 // Apenas falhas transitórias permitem repetir a consulta inicial à biblioteca.
 export class ServerUnavailable extends Error {}
 
@@ -160,6 +166,10 @@ async function request(path: string, options: RequestInit = {}): Promise<unknown
       throw new Error('A API retornou uma resposta inválida.')
     })
     if (!response.ok) {
+      if (response.status === 409 && isObject(data) && isBook(data.current)) {
+        const message = typeof data.detail === 'string' ? data.detail : 'O livro foi alterado.'
+        throw new BookEditConflict(message, data.current)
+      }
       if (isObject(data) && typeof data.detail === 'string') throw new Error(data.detail)
       throw new Error('Não foi possível concluir a operação. Verifique os dados.')
     }
@@ -220,16 +230,22 @@ export async function addBook(title: string, author: string, totalPages: number)
   return book
 }
 
-export async function updatePage(id: string, currentPage: number) {
-  const book = await write('/books/' + encodeURIComponent(id) + '/progress', { currentPage }, 'PATCH')
+export async function updatePage(original: Book, currentPage: number) {
+  const book = await write('/books/' + encodeURIComponent(original.id) + '/progress', {
+    currentPage, expected: { currentPage: original.currentPage },
+  }, 'PATCH')
   if (!isBook(book)) throw new Error('A API retornou um livro inválido.')
   return book
 }
 
 export type BookPatch = Partial<Pick<Book, 'title' | 'author' | 'totalPages'>>
 
-export async function updateBook(id: string, patch: BookPatch) {
-  const book = await write('/books/' + encodeURIComponent(id), patch, 'PATCH')
+export async function updateBook(original: Book, patch: BookPatch) {
+  const expected: BookPatch = {}
+  if (patch.title !== undefined) expected.title = original.title
+  if (patch.author !== undefined) expected.author = original.author
+  if (patch.totalPages !== undefined) expected.totalPages = original.totalPages
+  const book = await write('/books/' + encodeURIComponent(original.id), { ...patch, expected }, 'PATCH')
   if (!isBook(book)) throw new Error('A API retornou um livro inválido.')
   return book
 }

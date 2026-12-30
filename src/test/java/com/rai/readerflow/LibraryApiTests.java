@@ -156,21 +156,21 @@ class LibraryApiTests {
                 .andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(2)));
 
         mvc.perform(json(patch(firstBook + "/progress"), reader, """
-                {"currentPage":999}
+                {"currentPage":999,"expected":{"currentPage":0}}
                 """))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.progressPercent").value(99))
                 .andExpect(jsonPath("$.remainingPages").value(1)).andExpect(jsonPath("$.status").value("LENDO"));
         mvc.perform(json(patch(secondBook + "/progress"), reader, """
-                {"currentPage":1}
+                {"currentPage":1,"expected":{"currentPage":0}}
                 """))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("LENDO"));
         mvc.perform(json(patch(firstBook + "/progress"), reader, """
-                {"currentPage":1000}
+                {"currentPage":1000,"expected":{"currentPage":999}}
                 """))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CONCLUIDO"))
                 .andExpect(jsonPath("$.progressPercent").value(100));
         mvc.perform(json(patch(firstBook + "/progress"), reader, """
-                {"currentPage":999.5}
+                {"currentPage":999.5,"expected":{"currentPage":1000}}
                 """)).andExpect(status().isBadRequest());
 
         String passages = firstBook + "/highlights";
@@ -183,16 +183,17 @@ class LibraryApiTests {
                 .andExpect(jsonPath("$.status").value("CONCLUIDO"));
 
         mvc.perform(json(patch(firstBook + "/progress"), reader, """
-                {"currentPage":949}
+                {"currentPage":949,"expected":{"currentPage":1000}}
                 """)).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("LENDO"));
         mvc.perform(json(patch(firstBook), reader, """
-                {"title":"Título que deve ser preservado apenas se a edição passar","totalPages":949}
+                {"title":"Título que deve ser preservado apenas se a edição passar","totalPages":949,
+                 "expected":{"title":"O Conde de Monte Cristo","totalPages":1000}}
                 """)).andExpect(status().isConflict());
         mvc.perform(request(get(firstBook), reader)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalPages").value(1000))
                 .andExpect(jsonPath("$.title").value("O Conde de Monte Cristo"));
         mvc.perform(json(patch(firstBook), reader, """
-                {"totalPages":950,"author":null}
+                {"totalPages":950,"author":null,"expected":{"totalPages":1000,"author":null}}
                 """)).andExpect(status().isOk()).andExpect(jsonPath("$.totalPages").value(950));
 
         mvc.perform(request(delete(firstBook), reader)).andExpect(status().isNoContent());
@@ -242,10 +243,10 @@ class LibraryApiTests {
                 .andExpect(jsonPath("$", hasSize(0)));
         mvc.perform(request(get(ownedBook), stranger)).andExpect(status().isNotFound());
         mvc.perform(json(patch(ownedBook), stranger, """
-                {"title":"Tentativa"}
+                {"title":"Tentativa","expected":{"title":"Livro privado"}}
                 """)).andExpect(status().isNotFound());
         mvc.perform(json(patch(ownedBook + "/progress"), stranger, """
-                {"currentPage":1}
+                {"currentPage":1,"expected":{"currentPage":0}}
                 """)).andExpect(status().isNotFound());
         mvc.perform(request(delete(ownedBook), stranger)).andExpect(status().isNotFound());
         mvc.perform(json(post(ownedBook + "/highlights"), stranger, """
@@ -306,7 +307,7 @@ class LibraryApiTests {
             var reduce = executor.submit(() -> {
                 start.await();
                 return mvc.perform(json(patch(book), reader, """
-                        {"totalPages":50}
+                        {"totalPages":50,"expected":{"totalPages":100}}
                         """)).andReturn().getResponse().getStatus();
             });
             var highlight = executor.submit(() -> {
@@ -333,9 +334,10 @@ class LibraryApiTests {
     void rejectsInvalidProgressJsonAndPreservesStoredProgress(String body) throws Exception {
         Client reader = googleLogin();
         String book = createBook(reader, "Limites", 100);
-        mvc.perform(json(patch(book + "/progress"), reader, "{\"currentPage\":42}"))
+        mvc.perform(json(patch(book + "/progress"), reader, "{\"currentPage\":42,\"expected\":{\"currentPage\":0}}"))
                 .andExpect(status().isOk());
-        mvc.perform(json(patch(book + "/progress"), reader, body)).andExpect(status().isBadRequest());
+        String withExpected = body.equals("{}") ? body : body.replace("}", ",\"expected\":{\"currentPage\":42}}");
+        mvc.perform(json(patch(book + "/progress"), reader, withExpected)).andExpect(status().isBadRequest());
         mvc.perform(request(get(book), reader)).andExpect(jsonPath("$.currentPage").value(42));
     }
 
@@ -356,15 +358,106 @@ class LibraryApiTests {
     }
 
     @Test
+    void onlyOneConcurrentTitleChangeCanUseTheSameOriginalTitle() throws Exception {
+        Client reader = googleLogin();
+        String book = createBook(reader, "Original", 100);
+        CountDownLatch start = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> {
+                start.await();
+                return mvc.perform(json(patch(book), reader, """
+                        {"title":"Primeiro","expected":{"title":"Original"}}
+                        """)).andReturn().getResponse().getStatus();
+            });
+            var second = executor.submit(() -> {
+                start.await();
+                return mvc.perform(json(patch(book), reader, """
+                        {"title":"Segundo","expected":{"title":"Original"}}
+                        """)).andReturn().getResponse().getStatus();
+            });
+            start.countDown();
+            int a = first.get(10, TimeUnit.SECONDS);
+            int b = second.get(10, TimeUnit.SECONDS);
+            assertTrue((a == 200 && b == 409) || (a == 409 && b == 200));
+            mvc.perform(request(get(book), reader)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.title").value(a == 200 ? "Primeiro" : "Segundo"));
+        }
+    }
+
+    @Test
+    void rejectsStaleTitleWithoutApplyingAnyOtherField() throws Exception {
+        Client reader = googleLogin();
+        String book = createBook(reader, "Memórias", 100);
+        mvc.perform(json(patch(book), reader, """
+                {"title":"Memórias de infância","expected":{"title":"Memórias"}}
+                """)).andExpect(status().isOk());
+        mvc.perform(json(patch(book), reader, """
+                {"title":"Memórias de viagem","author":"Autor","expected":{"title":"Memórias","author":null}}
+                """)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.current.title").value("Memórias de infância"))
+                .andExpect(jsonPath("$.current.author").isEmpty());
+        mvc.perform(request(get(book), reader)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Memórias de infância"))
+                .andExpect(jsonPath("$.author").isEmpty());
+    }
+
+    @Test
+    void rejectsStaleAuthorTotalAndProgress() throws Exception {
+        Client reader = googleLogin();
+        String book = createBook(reader, "Livro", 100);
+        mvc.perform(json(patch(book), reader, """
+                {"author":"Ana","totalPages":120,"expected":{"author":null,"totalPages":100}}
+                """)).andExpect(status().isOk());
+        mvc.perform(json(patch(book), reader, """
+                {"author":"Bia","expected":{"author":null}}
+                """)).andExpect(status().isConflict()).andExpect(jsonPath("$.current.author").value("Ana"));
+        mvc.perform(json(patch(book), reader, """
+                {"totalPages":150,"expected":{"totalPages":100}}
+                """)).andExpect(status().isConflict()).andExpect(jsonPath("$.current.totalPages").value(120));
+        mvc.perform(json(patch(book + "/progress"), reader, """
+                {"currentPage":40,"expected":{"currentPage":0}}
+                """)).andExpect(status().isOk());
+        mvc.perform(json(patch(book + "/progress"), reader, """
+                {"currentPage":20,"expected":{"currentPage":0}}
+                """)).andExpect(status().isConflict()).andExpect(jsonPath("$.current.currentPage").value(40));
+        mvc.perform(request(get(book), reader)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.author").value("Ana"))
+                .andExpect(jsonPath("$.totalPages").value(120))
+                .andExpect(jsonPath("$.currentPage").value(40));
+    }
+
+    @Test
+    void rejectsMissingOrMismatchedExpectedFields() throws Exception {
+        Client reader = googleLogin();
+        String book = createBook(reader, "Livro", 100);
+        for (String body : new String[]{
+                "{\"title\":\"Novo\"}", "{\"title\":\"Novo\",\"expected\":null}",
+                "{\"title\":\"Novo\",\"expected\":[]}", "{\"title\":\"Novo\",\"expected\":{}}",
+                "{\"title\":\"Novo\",\"expected\":{\"title\":null}}",
+                "{\"author\":null,\"expected\":{\"title\":\"Livro\"}}",
+                "{\"totalPages\":80,\"expected\":{\"totalPages\":\"100\"}}",
+                "{\"title\":\"Novo\",\"expected\":{\"title\":\"Livro\",\"author\":null}}"}) {
+            mvc.perform(json(patch(book), reader, body)).andExpect(status().isBadRequest());
+        }
+        mvc.perform(json(patch(book + "/progress"), reader, "{\"currentPage\":10}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(request(get(book), reader)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("Livro"))
+                .andExpect(jsonPath("$.currentPage").value(0));
+    }
+
+    @Test
     void partialEditsPreserveOmittedFieldsAndAllowClearingAuthor() throws Exception {
         Client reader = googleLogin();
         String book = createBook(reader, "Livro", 100);
-        mvc.perform(json(patch(book), reader, "{\"author\":\"Autor\"}")).andExpect(status().isOk());
-        mvc.perform(json(patch(book), reader, "{\"title\":\"Novo título\"}"))
+        mvc.perform(json(patch(book), reader, "{\"author\":\"Autor\",\"expected\":{\"author\":null}}"))
+                .andExpect(status().isOk());
+        mvc.perform(json(patch(book), reader, "{\"title\":\"Novo título\",\"expected\":{\"title\":\"Livro\"}}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.author").value("Autor"))
                 .andExpect(jsonPath("$.totalPages").value(100));
-        mvc.perform(json(patch(book), reader, "{\"title\":null}")).andExpect(status().isBadRequest());
-        mvc.perform(json(patch(book), reader, "{\"author\":null}"))
+        mvc.perform(json(patch(book), reader, "{\"title\":null,\"expected\":{\"title\":\"Novo título\"}}"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(json(patch(book), reader, "{\"author\":null,\"expected\":{\"author\":\"Autor\"}}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.author").isEmpty());
         mvc.perform(request(get(book), reader)).andExpect(jsonPath("$.title").value("Novo título"));
     }
@@ -508,7 +601,10 @@ class LibraryApiTests {
             mvc.perform(json(post(BOOKS), reader,
                             createBody))
                     .andExpect(status().isBadRequest());
-            mvc.perform(json(patch(book), reader, "{\"%s\":\"%s\"}".formatted(field, tooLong)))
+            String original = field.equals("title") ? title : author;
+            mvc.perform(json(patch(book), reader, """
+                    {"%s":"%s","expected":{"%s":"%s"}}
+                    """.formatted(field, tooLong, field, original)))
                     .andExpect(status().isBadRequest());
         }
         mvc.perform(request(get(BOOKS), reader)).andExpect(jsonPath("$", hasSize(1)));

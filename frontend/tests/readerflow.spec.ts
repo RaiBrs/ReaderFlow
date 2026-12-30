@@ -62,37 +62,35 @@ async function api(page: Page | BrowserContext, options: ApiOptions = {}) {
       books = [...books, created]
       return route.fulfill({ status: 201, json: created })
     }
-    const target = books.find(book => path === '/api/books/' + book.id)
+    const target = books.find(book => path === '/api/books/' + book.id || path === '/api/books/' + book.id + '/progress')
     if (target && method === 'DELETE') {
       books = books.filter(book => book.id !== target.id)
       return route.fulfill({ status: 204 })
     }
     if (target && method === 'PATCH') {
-      const { title, author, totalPages } = { ...target, ...request.postDataJSON() }
+      const { expected, ...changes } = request.postDataJSON()
+      const fields = Object.keys(changes) as (keyof Book)[]
+      if (!expected || fields.some(field => !(field in expected))) return route.fulfill({ status: 400 })
+      if (fields.some(field => expected[field] !== target[field])) {
+        return route.fulfill({ status: 409, json: { detail: 'O livro foi alterado.', current: target } })
+      }
+      if (path.endsWith('/progress')) {
+        if (options.patchDelay) await new Promise(resolve => setTimeout(resolve, 250))
+        if (options.patchStatus) {
+          return route.fulfill({ status: options.patchStatus, json: { detail: 'Página inválida.' } })
+        }
+      }
+      const { title, author, totalPages, currentPage } = { ...target, ...changes }
       if (options.highlightPage && totalPages < options.highlightPage) {
         return route.fulfill({ status: 409, json: { detail: 'Há um destaque acima do novo total de páginas.' } })
       }
       const updated: Book = {
-        ...target, title, author, totalPages,
-        remainingPages: totalPages - target.currentPage,
-        progressPercent: Math.floor(100 * target.currentPage / totalPages),
-        status: target.currentPage === totalPages ? 'CONCLUIDO' : target.currentPage ? 'LENDO' : 'QUERO_LER',
+        ...target, title, author, totalPages, currentPage,
+        remainingPages: totalPages - currentPage,
+        progressPercent: Math.floor(100 * currentPage / totalPages),
+        status: currentPage === totalPages ? 'CONCLUIDO' : currentPage ? 'LENDO' : 'QUERO_LER',
       }
       books = books.map(book => book.id === target.id ? updated : book)
-      return route.fulfill({ json: updated })
-    }
-    if (path === '/api/books/book-1/progress' && method === 'PATCH') {
-      if (options.patchDelay) await new Promise(resolve => setTimeout(resolve, 250))
-      if (options.patchStatus) {
-        return route.fulfill({ status: options.patchStatus, json: { detail: 'Página inválida.' } })
-      }
-      const pageNumber = request.postDataJSON().currentPage
-      const updated: Book = {
-        ...reading, currentPage: pageNumber, remainingPages: 1000 - pageNumber,
-        progressPercent: Math.floor(pageNumber / 10),
-        status: pageNumber === 1000 ? 'CONCLUIDO' : pageNumber === 0 ? 'QUERO_LER' : 'LENDO',
-      }
-      books = books.map(book => book.id === updated.id ? updated : book)
       return route.fulfill({ json: updated })
     }
     throw new Error('Requisição inesperada: ' + method + ' ' + path)
@@ -318,7 +316,8 @@ test('edita os três campos e exibe o progresso retornado pela API', async ({ pa
   await expect(page.getByRole('status')).toHaveText('Livro atualizado.')
   expect(writes).toEqual([{
     method: 'PATCH', path: '/api/books/book-1', csrf: 'before-login',
-    body: { title: 'Monte Cristo', author: 'A. Dumas', totalPages: 900 },
+    body: { title: 'Monte Cristo', author: 'A. Dumas', totalPages: 900,
+      expected: { title: reading.title, author: reading.author, totalPages: reading.totalPages } },
   }])
   await expect(page.getByRole('heading', { name: 'Monte Cristo' })).toBeVisible()
   await expect(page.getByText('A. Dumas')).toBeVisible()
@@ -341,10 +340,66 @@ test('edita campos diferentes em duas abas sem sobrescrever a outra alteração'
   await other.getByLabel('Título').fill('Novo título')
   await other.getByRole('button', { name: 'Salvar', exact: true }).click()
   await expect(other.getByText('Novo autor', { exact: true })).toBeVisible()
-  expect(writes.map(write => write.body)).toEqual([{ author: 'Novo autor' }, { title: 'Novo título' }])
+  expect(writes.map(write => write.body)).toEqual([
+    { author: 'Novo autor', expected: { author: reading.author } },
+    { title: 'Novo título', expected: { title: reading.title } },
+  ])
   await other.getByRole('button', { name: 'Editar livro Novo título' }).click()
   await other.getByRole('button', { name: 'Salvar', exact: true }).click()
   await expect(other.getByRole('dialog')).toHaveCount(0)
+  expect(writes).toHaveLength(2)
+})
+
+test('mantém o rascunho e exige nova confirmação a cada conflito de título', async ({ page, context }) => {
+  const writes = await api(context)
+  const other = await context.newPage()
+  for (const tab of [page, other]) {
+    await tab.goto('/')
+    await tab.getByRole('button', { name: 'Biblioteca', exact: true }).click()
+    await tab.getByRole('button', { name: 'Editar livro ' + reading.title }).click()
+  }
+  await page.getByLabel('Título').fill('Primeira edição')
+  await page.getByRole('button', { name: 'Salvar', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Primeira edição' })).toBeVisible()
+
+  const draft = other.getByLabel('Título')
+  await draft.fill('Meu rascunho')
+  await other.getByRole('button', { name: 'Salvar', exact: true }).click()
+  await expect(other.getByRole('alert')).toContainText('Título salvo: Primeira edição')
+  await expect(draft).toHaveValue('Meu rascunho')
+  expect(writes).toHaveLength(2)
+
+  await page.getByRole('button', { name: 'Editar livro Primeira edição' }).click()
+  await page.getByLabel('Título').fill('Segunda edição')
+  await page.getByRole('button', { name: 'Salvar', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Segunda edição' })).toBeVisible()
+
+  const confirm = other.getByRole('button', { name: 'Salvar minha edição' })
+  await confirm.click()
+  await expect(other.getByRole('alert')).toContainText('Título salvo: Segunda edição')
+  await expect(draft).toHaveValue('Meu rascunho')
+  await confirm.click()
+  await expect(other.getByRole('heading', { name: 'Meu rascunho' })).toBeVisible()
+  expect(writes[3].body).toEqual({ title: 'Meu rascunho', expected: { title: 'Primeira edição' } })
+  expect(writes[4].body).toEqual({ title: 'Meu rascunho', expected: { title: 'Segunda edição' } })
+})
+
+test('cancelar o conflito de progresso mantém a página salva pela outra aba', async ({ page, context }) => {
+  const writes = await api(context)
+  const other = await context.newPage()
+  for (const tab of [page, other]) {
+    await tab.goto('/')
+    await tab.getByRole('button', { name: 'Atualizar página de ' + reading.title }).click()
+  }
+  await page.getByLabel('Página atual').fill('500')
+  await page.getByRole('button', { name: 'Salvar', exact: true }).click()
+  await expect(page.getByText('Página 500 de 1.000')).toBeVisible()
+  await other.getByLabel('Página atual').fill('450')
+  await other.getByRole('button', { name: 'Salvar', exact: true }).click()
+  await expect(other.getByRole('alert')).toContainText('Página atual salva: 500 de 1000')
+  await expect(other.getByLabel('Página atual')).toHaveValue('450')
+  await other.getByRole('button', { name: 'Cancelar', exact: true }).click()
+  await expect(other.getByText('Página 500 de 1.000')).toBeVisible()
   expect(writes).toHaveLength(2)
 })
 
@@ -358,7 +413,9 @@ test('remove autor, conclui pelo total e retoma a leitura pela Biblioteca', asyn
   await page.getByLabel('Total de páginas').fill('342')
   await page.getByRole('button', { name: 'Salvar' }).click()
   await expect(page.getByRole('status')).toHaveText('Livro atualizado.')
-  expect(writes[0].body).toEqual({ author: null, totalPages: 342 })
+  expect(writes[0].body).toEqual({
+    author: null, totalPages: 342, expected: { author: reading.author, totalPages: reading.totalPages },
+  })
   await page.getByRole('button', { name: 'Em leitura', exact: true }).click()
   await expect(edit).toHaveCount(0)
   await expect(page.getByRole('heading', { name: reading.title })).toHaveCount(0)
@@ -599,7 +656,7 @@ test('concluir livro remove da lista atual e preserva na Biblioteca', async ({ p
   await expect(page.getByRole('heading', { name: reading.title })).toHaveCount(0)
   await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
   await expect(page.getByRole('progressbar', { name: 'Leitura de ' + reading.title })).toHaveAttribute('value', '1000')
-  expect(writes[0]).toMatchObject({ method: 'PATCH', body: { currentPage: 1000 } })
+  expect(writes[0]).toMatchObject({ method: 'PATCH', body: { currentPage: 1000, expected: { currentPage: 342 } } })
 })
 
 test('cancelar a edição preserva a página e não envia escrita', async ({ page }) => {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   addBook,
+  BookEditConflict,
   deleteBook,
   errorMessage,
   logout,
@@ -65,6 +66,7 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
   const [openedId, setOpenedId] = useState<string | null>(null)
   const openedBook = books.find(book => book.id === openedId)
   const [editing, setEditing] = useState<Editor | null>(null)
+  const [conflict, setConflict] = useState<BookEditConflict | null>(null)
   const selected = editing?.mode === 'details' ? editing.book : null
   const [busy, setBusy] = useState(false)
   const [mapPending, setMapPending] = useState(false)
@@ -116,7 +118,7 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
     try {
       let saved: Book
       if (editing.mode === 'progress') {
-        saved = await updatePage(editing.book.id, Number(data.get('currentPage')))
+        saved = await updatePage(conflict?.current ?? editing.book, Number(data.get('currentPage')))
       } else {
         const title = String(data.get('title')).trim()
         const author = String(data.get('author')).trim()
@@ -134,7 +136,9 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
             dialog.current?.close()
             return
           }
-          saved = await updateBook(original.id, patch)
+          // O rascunho continua baseado na abertura do formulário. A nova tentativa
+          // usa como referência os valores exibidos após o último conflito.
+          saved = await updateBook(conflict?.current ?? original, patch)
         }
       }
       if (editing.mode === 'new') {
@@ -150,7 +154,10 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
       dialog.current?.close()
     } catch (error) {
       if (error instanceof SessionExpired) onExit(error.message)
-      else setError(errorMessage(error))
+      else if (error instanceof BookEditConflict) {
+        setConflict(error)
+        setBooks(current => current.map(book => book.id === error.current.id ? error.current : book))
+      } else setError(errorMessage(error))
     } finally {
       setBusy(false)
     }
@@ -230,7 +237,7 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
       </main>}
       {editing && <dialog ref={dialog} aria-labelledby="editor-title"
         aria-describedby={editing.mode === 'delete' ? 'delete-warning' : undefined}
-        onClose={() => { setEditing(null); setError('') }}
+        onClose={() => { setEditing(null); setConflict(null); setError('') }}
         onCancel={event => { if (busy) event.preventDefault() }}>
         {editing.mode === 'delete' ? (
           <div className="confirmation">
@@ -252,9 +259,9 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
           {editing.mode === 'progress' ? (
             <>
               <p>{editing.book.title}</p>
-              <label>Página atual (0 a {number.format(editing.book.totalPages)})
+              <label>Página atual (0 a {number.format(conflict?.current.totalPages ?? editing.book.totalPages)})
                 <input name="currentPage" type="number" inputMode="numeric" required
-                  defaultValue={editing.book.currentPage} min="0" max={editing.book.totalPages} />
+                  defaultValue={editing.book.currentPage} min="0" max={conflict?.current.totalPages ?? editing.book.totalPages} />
               </label>
             </>
           ) : (
@@ -263,14 +270,29 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
               <label>Autor (opcional)<input name="author" maxLength={200} defaultValue={selected?.author ?? ''} /></label>
               <label>Total de páginas
                 <input name="totalPages" type="number" inputMode="numeric" required
-                  defaultValue={selected?.totalPages} min={Math.max(1, selected?.currentPage ?? 0)} max={2147483647} />
+                  defaultValue={selected?.totalPages} min={Math.max(1, conflict?.current.currentPage ?? selected?.currentPage ?? 0)}
+                  max={2147483647} />
               </label>
             </>
           )}
+          {conflict && <div role="alert">
+            <p>{conflict.message}</p>
+            {editing.mode === 'progress' ? (
+              <p>Página atual salva: {conflict.current.currentPage} de {conflict.current.totalPages}</p>
+            ) : (
+              <>
+                <p>Título salvo: {conflict.current.title}</p>
+                <p>Autor salvo: {conflict.current.author ?? 'Sem autor'}</p>
+                <p>Total de páginas salvo: {conflict.current.totalPages}</p>
+              </>
+            )}
+          </div>}
           {error && <p role="alert">{error}</p>}
           <div className="actions">
             <button type="button" disabled={busy} onClick={() => dialog.current?.close()}>Cancelar</button>
-            <button className="primary" disabled={busy}>{busy ? 'Salvando…' : 'Salvar'}</button>
+            <button className="primary" disabled={busy}>
+              {busy ? 'Salvando…' : conflict ? 'Salvar minha edição' : 'Salvar'}
+            </button>
           </div>
         </form>}
       </dialog>}

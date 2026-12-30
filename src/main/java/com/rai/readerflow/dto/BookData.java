@@ -5,7 +5,9 @@ import java.util.UUID;
 public final class BookData {
     private BookData() {}
 
-    public record Patch(String title, boolean authorProvided, String author, Integer totalPages) {}
+    public record Fields(String title, String author, Integer totalPages) {}
+
+    public record Patch(Fields changes, Fields expected, boolean authorProvided) {}
 
     public enum ReadingStatus { QUERO_LER, LENDO, CONCLUIDO }
 

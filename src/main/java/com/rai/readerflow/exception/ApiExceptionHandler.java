@@ -18,6 +18,13 @@ public class ApiExceptionHandler {
         return ProblemDetail.forStatusAndDetail(exception.status(), exception.getMessage());
     }
 
+    @ExceptionHandler(BookEditConflict.class)
+    ProblemDetail bookEditConflict(BookEditConflict exception) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, exception.getMessage());
+        problem.setProperty("current", exception.current());
+        return problem;
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     ProblemDetail validation(MethodArgumentNotValidException exception) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(

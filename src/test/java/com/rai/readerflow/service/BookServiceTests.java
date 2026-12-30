@@ -31,6 +31,17 @@ class BookServiceTests {
         when(books.findForUpdateByIdAndOwnerId(bookId, owner)).thenReturn(Optional.of(book));
     }
 
+    private BookData.Response updateProgress(int page) {
+        return service.updateProgress(owner, bookId, page, book.currentPage());
+    }
+
+    private BookData.Patch patch(String title, boolean authorProvided, String author, Integer totalPages) {
+        var changes = new BookData.Fields(title, author, totalPages);
+        var expected = new BookData.Fields(title == null ? null : book.title(),
+                authorProvided ? book.author() : null, totalPages == null ? null : book.totalPages());
+        return new BookData.Patch(changes, expected, authorProvided);
+    }
+
     @ParameterizedTest
     @CsvSource({
             "0, 1000, 0, QUERO_LER",
@@ -39,7 +50,7 @@ class BookServiceTests {
             "1000, 0, 100, CONCLUIDO"
     })
     void derivesProgressAtBoundaries(int page, int remaining, int percent, String status) {
-        var result = service.updateProgress(owner, bookId, page);
+        var result = updateProgress(page);
         assertAll(
                 () -> assertEquals(page, result.currentPage()),
                 () -> assertEquals(remaining, result.remainingPages()),
@@ -50,7 +61,7 @@ class BookServiceTests {
     @Test
     void handlesLargePageCountsWithoutOverflow() {
         book.update("Livro", null, Integer.MAX_VALUE);
-        var result = service.updateProgress(owner, bookId, Integer.MAX_VALUE - 1);
+        var result = updateProgress(Integer.MAX_VALUE - 1);
         assertEquals(99, result.progressPercent());
         assertEquals(1, result.remainingPages());
     }
@@ -58,15 +69,15 @@ class BookServiceTests {
     @Test
     void onePageBookCanBeCompletedAndReturnedToZero() {
         book.update("Livro", null, 1);
-        assertEquals(BookData.ReadingStatus.CONCLUIDO, service.updateProgress(owner, bookId, 1).status());
-        assertEquals(BookData.ReadingStatus.QUERO_LER, service.updateProgress(owner, bookId, 0).status());
+        assertEquals(BookData.ReadingStatus.CONCLUIDO, updateProgress(1).status());
+        assertEquals(BookData.ReadingStatus.QUERO_LER, updateProgress(0).status());
     }
 
     @ParameterizedTest
     @ValueSource(ints = {-1, 1001})
     void rejectsInvalidProgressWithoutChangingTheBook(int page) {
         book.updateProgress(50);
-        assertThrows(ApiException.class, () -> service.updateProgress(owner, bookId, page));
+        assertThrows(ApiException.class, () -> updateProgress(page));
         assertEquals(50, book.currentPage());
     }
 
@@ -74,16 +85,16 @@ class BookServiceTests {
     void recalculatesStatusWhenTotalChanges() {
         book.updateProgress(500);
         assertEquals(BookData.ReadingStatus.CONCLUIDO,
-                service.update(owner, bookId, new BookData.Patch(null, false, null, 500)).status());
+                service.update(owner, bookId, patch(null, false, null, 500)).status());
         assertEquals(BookData.ReadingStatus.LENDO,
-                service.update(owner, bookId, new BookData.Patch(null, false, null, 501)).status());
+                service.update(owner, bookId, patch(null, false, null, 501)).status());
     }
 
     @Test
     void distinguishesOmittedAuthorFromExplicitNull() {
-        service.update(owner, bookId, new BookData.Patch("Novo título", false, null, null));
+        service.update(owner, bookId, patch("Novo título", false, null, null));
         assertEquals("Autor", book.author());
-        service.update(owner, bookId, new BookData.Patch(null, true, null, null));
+        service.update(owner, bookId, patch(null, true, null, null));
         assertNull(book.author());
     }
 
@@ -91,7 +102,7 @@ class BookServiceTests {
     void rejectsReductionBelowCurrentPageBeforeChangingAnyField() {
         book.updateProgress(800);
         assertThrows(ApiException.class,
-                () -> service.update(owner, bookId, new BookData.Patch("Outro", true, null, 799)));
+                () -> service.update(owner, bookId, patch("Outro", true, null, 799)));
         assertEquals("Livro", book.title());
         assertEquals("Autor", book.author());
         assertEquals(1000, book.totalPages());
@@ -101,14 +112,14 @@ class BookServiceTests {
     void rejectsReductionBelowAHighlight() {
         when(highlights.existsByBookIdAndPageGreaterThan(bookId, 900)).thenReturn(true);
         assertThrows(ApiException.class,
-                () -> service.update(owner, bookId, new BookData.Patch(null, false, null, 900)));
+                () -> service.update(owner, bookId, patch(null, false, null, 900)));
         assertEquals(1000, book.totalPages());
     }
 
     @Test
     void missingOrUnownedBookCannotBeModified() {
         when(books.findForUpdateByIdAndOwnerId(bookId, owner)).thenReturn(Optional.empty());
-        assertThrows(ApiException.class, () -> service.updateProgress(owner, bookId, 1));
+        assertThrows(ApiException.class, () -> updateProgress(1));
         verifyNoInteractions(highlights);
     }
 
@@ -118,7 +129,7 @@ class BookServiceTests {
         String title = "T".repeat(300);
         String author = "A".repeat(200);
         assertEquals(title, service.create(owner, title, author, 100).title());
-        var result = service.update(owner, bookId, new BookData.Patch(title, true, author, null));
+        var result = service.update(owner, bookId, patch(title, true, author, null));
         assertEquals(title, result.title());
         assertEquals(author, result.author());
     }
@@ -132,7 +143,7 @@ class BookServiceTests {
         assertEquals(400, createError.status().value());
         verify(books, never()).save(any());
         assertThrows(ApiException.class, () -> service.update(owner, bookId,
-                new BookData.Patch(title, true, author, 500)));
+                patch(title, true, author, 500)));
         assertEquals("Livro", book.title());
         assertEquals("Autor", book.author());
         assertEquals(1000, book.totalPages());
