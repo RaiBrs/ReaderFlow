@@ -344,9 +344,11 @@ function HighlightLibrary({
   const neighborIds = focused && data ? neighborsOf(focused.id, data.links) : new Set<string>()
   const neighbors = data?.entries.filter(item => neighborIds.has(item.id)) ?? []
   const choices = data?.entries.filter(item => item.id !== focused?.id && !neighborIds.has(item.id)) ?? []
-  const normalized = query.trim().toLocaleLowerCase('pt-BR')
-  const results = data?.entries.filter(item =>
-    (item.bookTitle + ' ' + pageLabel(item) + ' ' + (item.content ?? '')).toLocaleLowerCase('pt-BR').includes(normalized))
+  const normalized = normalizeSearch(query)
+  const results = data?.entries.filter(item => {
+    const text = `${item.bookTitle} ${pageLabel(item)} ${item.content ?? ''}`
+    return normalizeSearch(text).includes(normalized)
+  })
 
   function focus(id: string) {
     setFocusedId(id)

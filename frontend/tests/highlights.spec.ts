@@ -78,6 +78,53 @@ test('salva, edita e reencontra texto e página nos detalhes do livro', async ({
   expect(reads).toBe(2)
 })
 
+test('encontra o mesmo destaque com e sem acentos no livro e no mapa', async ({ page }) => {
+  const book: Book = {
+    id: 'book', title: 'Memórias', author: null, totalPages: 100,
+    currentPage: 40, progressPercent: 40, remainingPages: 60, status: 'LENDO',
+  }
+  const notes: Highlight[] = [
+    { id: 'first', page: 12, content: 'Ação e escolha' },
+    { id: 'second', page: 30, content: 'Outra ideia' },
+  ]
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/api/books') return route.fulfill({ json: [book] })
+    if (path === '/api/books/book/highlights') return route.fulfill({ json: notes })
+    if (path === '/api/highlight-maps') {
+      return route.fulfill({ json: [{ id: 'map', name: 'Ideias', bookId: book.id }] })
+    }
+    if (path === '/api/highlight-maps/map/links') return route.fulfill({ json: [] })
+    if (path === '/api/highlights') {
+      return route.fulfill({ json: notes.map(note => ({ ...note, bookId: book.id, bookTitle: book.title })) })
+    }
+    throw new Error('Requisição inesperada: ' + path)
+  })
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Destaques de Memórias' }).click()
+  const rows = page.getByRole('list', { name: 'Destaques do livro' }).getByRole('listitem')
+  const queries = ['ação', 'acao', 'AÇÃO']
+  for (const query of queries) {
+    await page.getByRole('searchbox', { name: 'Buscar neste livro' }).fill(query)
+    await expect(rows).toHaveText([/Ação e escolha/])
+  }
+
+  await page.getByRole('button', { name: 'Mapas', exact: true }).click()
+  await page.getByRole('button', { name: 'Ideias Memórias' }).click()
+  await page.getByRole('button', { name: 'Lista', exact: true }).click()
+  const search = page.getByRole('searchbox', { name: 'Buscar destaques' })
+  const results = page.getByRole('listitem')
+  for (const query of queries) {
+    await search.fill(query)
+    await expect(results).toHaveText([/Ação e escolha/])
+  }
+  await search.fill('memorias')
+  await expect(results).toHaveCount(2)
+  await search.fill('pag. 30')
+  await expect(results).toHaveText([/Outra ideia/])
+})
+
 test('registra uma página, conecta ideias entre livros e revisita o mapa', async ({ page }) => {
   const first: Book = {
     id: 'first', title: 'Monte Cristo', author: 'Alexandre Dumas', totalPages: 100,
