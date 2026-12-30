@@ -49,7 +49,9 @@ O ReaderFlow foi desenvolvido com Java e Spring Boot no backend e React, TypeScr
 
 O projeto conta com testes no backend e testes de interface com Playwright, incluindo cenários em telas de computador e celular. O frontend está publicado na Vercel e se comunica com o backend hospedado no Render.
 
-Os termos de uso e o aviso de privacidade apresentados no cadastro são rascunhos. A caixa de aceite libera o cadastro, e o servidor ainda não registra esse aceite.
+Os termos de uso e o aviso de privacidade apresentados no cadastro são rascunhos. Para criar uma conta, o servidor exige o aceite da versão atual e registra a versão e a data junto com a conta. O aceite vale por 15 minutos para a tentativa de cadastro iniciada pelo formulário. Quem já tem uma conta pode entrar normalmente.
+
+Ao alterar os textos, atualize a versão em `Welcome.tsx` e `GoogleAuthorizationRequests.java` na mesma publicação.
 
 <details>
 <summary>Executar localmente</summary>

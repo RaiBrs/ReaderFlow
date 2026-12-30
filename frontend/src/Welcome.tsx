@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { errorMessage, getCsrf } from './api'
 import { Brand } from './Brand'
 import './welcome.css'
 
 const googleLogin = '/api/oauth2/authorization/google'
+const termsVersion = '1'
 
 function GoogleIcon() {
   return <img src="/google-g.png" width="20" height="20" alt="" />
@@ -10,14 +12,45 @@ function GoogleIcon() {
 
 function SignUp({ onBack }: { onBack: () => void }) {
   const [accepted, setAccepted] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState('')
+  const csrfField = useRef<HTMLInputElement>(null)
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!accepted || submitting) return
+    const form = event.currentTarget
+    setSubmitting(true)
+    setError('')
+    try {
+      const csrf = await getCsrf()
+      if (!csrfField.current) return
+      if (!form.reportValidity()) {
+        setSubmitting(false)
+        return
+      }
+      if (typeof csrf.parameterName !== 'string' || !csrf.parameterName) {
+        throw new Error('Falha ao validar a sessão. Recarregue a página.')
+      }
+      // O navegador segue o redirecionamento do Google após enviar o formulário.
+      csrfField.current.name = csrf.parameterName
+      csrfField.current.value = csrf.token
+      form.submit()
+    } catch (problem) {
+      setError(errorMessage(problem))
+      setSubmitting(false)
+    }
+  }
 
   return (
     <main className="signup">
-      <button className="back-link" autoFocus onClick={onBack}>← Voltar</button>
+      <button className="back-link" autoFocus disabled={submitting} onClick={onBack}>← Voltar</button>
       <Brand />
       <h1>Criar conta</h1>
       <p>Use seu Gmail para criar uma biblioteca privada.</p>
-      <form action={googleLogin}>
+      <form action={googleLogin} method="post" onSubmit={submit}>
+        <input type="hidden" name="termsVersion" value={termsVersion} />
+        <input type="hidden" ref={csrfField} />
         <details>
           <summary>Termos de uso</summary>
           <p>Use sua conta para organizar suas leituras. Você é responsável pelo conteúdo que decide guardar.</p>
@@ -27,11 +60,13 @@ function SignUp({ onBack }: { onBack: () => void }) {
           <p>O ReaderFlow recebe do Google seu e-mail e um identificador de conta. Seus livros, páginas, destaques e mapas ficam associados à sua biblioteca privada.</p>
         </details>
         <label className="consent">
-          <input type="checkbox" required checked={accepted} onChange={event => setAccepted(event.target.checked)} />
+          <input type="checkbox" name="accepted" value="true" required checked={accepted}
+            onChange={event => setAccepted(event.target.checked)} />
           <span>Concordo com os termos de uso e declaro que li o aviso de coleta e a política de privacidade.</span>
         </label>
-        <button className="google-login" disabled={!accepted}>
-          <GoogleIcon />Criar conta com Google
+        {error && <p role="alert">{error}</p>}
+        <button className="google-login" disabled={!accepted || submitting}>
+          <GoogleIcon />{submitting ? 'Aguarde…' : 'Criar conta com Google'}
         </button>
       </form>
     </main>
@@ -43,6 +78,7 @@ export function Welcome({ notice }: { notice: string }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [message] = useState(() => {
     const result = new URLSearchParams(window.location.search).get('login')
+    if (result === 'consent') return 'Para criar sua conta, escolha Começar e aceite os termos de uso.'
     if (result === 'limited') return 'Muitas tentativas. Aguarde 15 minutos e tente novamente.'
     if (result === 'error') return 'Não foi possível entrar. Use uma conta Gmail verificada e tente novamente.'
     return notice

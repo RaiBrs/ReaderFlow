@@ -170,12 +170,17 @@ async function request(path: string, options: RequestInit = {}): Promise<unknown
   }
 }
 
-async function write(path: string, body?: object, method = 'POST') {
+export async function getCsrf() {
   // O Spring renova o token no login. Cada escrita usa o token da sessão atual.
   const csrf = await request('/auth/csrf')
   if (!isObject(csrf) || typeof csrf.headerName !== 'string' || typeof csrf.token !== 'string') {
     throw new Error('Falha ao validar a sessão. Recarregue a página.')
   }
+  return { headerName: csrf.headerName, token: csrf.token, parameterName: csrf.parameterName }
+}
+
+async function write(path: string, body?: object, method = 'POST') {
+  const csrf = await getCsrf()
   return request(path, {
     method,
     headers: { 'Content-Type': 'application/json', [csrf.headerName]: csrf.token },

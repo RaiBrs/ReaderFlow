@@ -11,6 +11,6 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
     @GetMapping("/csrf")
     AuthData.CsrfResponse csrf(CsrfToken token) {
-        return new AuthData.CsrfResponse(token.getHeaderName(), token.getToken());
+        return new AuthData.CsrfResponse(token.getHeaderName(), token.getToken(), token.getParameterName());
     }
 }

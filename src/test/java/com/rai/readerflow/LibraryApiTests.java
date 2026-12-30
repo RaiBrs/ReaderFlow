@@ -370,11 +370,52 @@ class LibraryApiTests {
     }
 
     @Test
+    void googleLoginWithoutConsentCannotCreateAnAccount() throws Exception {
+        Client anonymous = csrf(null);
+        String subject = UUID.randomUUID().toString();
+        login(anonymous, subject, subject + "@gmail.com", true).andExpect(redirectedUrl("/?login=consent"));
+        mvc.perform(request(get(BOOKS), anonymous)).andExpect(status().isUnauthorized());
+        assertEquals(0L, database.sql("SELECT count(*) FROM users WHERE google_subject = :subject")
+                .param("subject", subject).query(Long.class).single());
+    }
+
+    @Test
+    void signupRequiresCsrfAndCurrentTerms() throws Exception {
+        Client anonymous = csrf(null);
+        mvc.perform(post(GOOGLE).session(anonymous.session()).param("accepted", "true").param("termsVersion", "1"))
+                .andExpect(status().isForbidden());
+        String subject = UUID.randomUUID().toString();
+        for (var form : new MockHttpServletRequestBuilder[]{
+                post(GOOGLE).param("termsVersion", "1"),
+                post(GOOGLE).param("accepted", "false").param("termsVersion", "1"),
+                post(GOOGLE).param("accepted", "true").param("termsVersion", "0"),
+                get(GOOGLE).param("accepted", "true").param("termsVersion", "1")}) {
+            googleCallback(anonymous, form, subject, subject + "@gmail.com", true)
+                    .andExpect(redirectedUrl("/?login=consent"));
+        }
+    }
+
+    @Test
+    void signupStoresConsentOnlyForItsOwnGoogleAttempt() throws Exception {
+        Client anonymous = csrf(null);
+        String subject = UUID.randomUUID().toString();
+        String email = subject + "@gmail.com";
+        mvc.perform(request(signupForm(), anonymous)).andExpect(status().isFound());
+        login(anonymous, subject, email, true).andExpect(redirectedUrl("/?login=consent"));
+        signup(anonymous, subject, email, true).andExpect(redirectedUrl("/"));
+        assertEquals(1L, database.sql("""
+                SELECT count(*) FROM users WHERE google_subject = :subject
+                AND terms_version = '1' AND terms_accepted_at IS NOT NULL
+                """).param("subject", subject).query(Long.class).single());
+        login(csrf(null), subject, email, true).andExpect(redirectedUrl("/"));
+    }
+
+    @Test
     void rotatesSessionAndRejectsThePreLoginCsrfToken() throws Exception {
         Client anonymous = csrf(null);
         String previousId = anonymous.session().getId();
         String identity = UUID.randomUUID().toString();
-        login(anonymous, identity, identity + "@gmail.com", true).andExpect(redirectedUrl("/"));
+        signup(anonymous, identity, identity + "@gmail.com", true).andExpect(redirectedUrl("/"));
         assertNotEquals(previousId, anonymous.session().getId());
         mvc.perform(json(post(BOOKS), anonymous, "{\"title\":\"Livro\",\"totalPages\":10}"))
                 .andExpect(status().isForbidden());
@@ -396,10 +437,10 @@ class LibraryApiTests {
                 .param("id", UUID.randomUUID()).param("email", email).update();
         for (String address : new String[]{email, "other@example.com", "user@gmail.com.example"}) {
             Client anonymous = csrf(null);
-            login(anonymous, UUID.randomUUID().toString(), address, true).andExpect(redirectedUrl("/?login=error"));
+            signup(anonymous, UUID.randomUUID().toString(), address, true).andExpect(redirectedUrl("/?login=error"));
             mvc.perform(request(get(BOOKS), anonymous)).andExpect(status().isUnauthorized());
         }
-        login(csrf(null), UUID.randomUUID().toString(), "unverified@gmail.com", false)
+        signup(csrf(null), UUID.randomUUID().toString(), "unverified@gmail.com", false)
                 .andExpect(redirectedUrl("/?login=error"));
     }
 
@@ -430,12 +471,12 @@ class LibraryApiTests {
         String identity = UUID.randomUUID().toString();
         String email = identity + "@gmail.com";
         Client first = csrf(null);
-        login(first, identity, email, true).andExpect(redirectedUrl("/"));
+        signup(first, identity, email, true).andExpect(redirectedUrl("/"));
         createBook(csrf(first.session()), "Livro", 20);
         Client again = csrf(null);
         login(again, identity, email, true).andExpect(redirectedUrl("/"));
         mvc.perform(request(get(BOOKS), again)).andExpect(jsonPath("$[0].title").value("Livro"));
-        login(csrf(null), UUID.randomUUID().toString(), email, true).andExpect(redirectedUrl("/?login=error"));
+        signup(csrf(null), UUID.randomUUID().toString(), email, true).andExpect(redirectedUrl("/?login=error"));
         assertEquals(1L, database.sql("SELECT count(*) FROM users WHERE google_subject = :subject AND password_hash IS NULL")
                 .param("subject", identity).query(Long.class).single());
     }
@@ -499,13 +540,31 @@ class LibraryApiTests {
     private Client googleLogin() throws Exception {
         Client anonymous = csrf(null);
         String identity = UUID.randomUUID().toString();
-        login(anonymous, identity, identity + "@gmail.com", true).andExpect(redirectedUrl("/"));
+        signup(anonymous, identity, identity + "@gmail.com", true).andExpect(redirectedUrl("/"));
         return csrf(anonymous.session());
     }
 
     private ResultActions login(
             Client anonymous, String subject, String email, boolean verified) throws Exception {
-        String redirect = mvc.perform(request(get(GOOGLE), anonymous))
+        return googleCallback(anonymous, get(GOOGLE), subject, email, verified);
+    }
+
+    private static MockHttpServletRequestBuilder signupForm() {
+        return post(GOOGLE).param("accepted", "true").param("termsVersion", "1");
+    }
+
+    private ResultActions signup(Client anonymous, String subject, String email, boolean verified) throws Exception {
+        return googleCallback(anonymous, signupForm(), subject, email, verified);
+    }
+
+    private ResultActions googleCallback(Client anonymous, MockHttpServletRequestBuilder start,
+                                         String subject, String email, boolean verified) throws Exception {
+        // O formulário HTML envia o token como campo, enquanto as chamadas JSON usam o cabeçalho.
+        String redirect = mvc.perform(start.session(anonymous.session()).param("_csrf", anonymous.csrfToken())
+                        .with(request -> {
+                            request.setRemoteAddr((String) anonymous.session().getAttribute("testAddress"));
+                            return request;
+                        }))
                 .andExpect(status().isFound()).andReturn().getResponse().getHeader("Location");
         var query = UriComponentsBuilder.fromUriString(redirect).build().getQueryParams();
         String sessionId = anonymous.session().getId();

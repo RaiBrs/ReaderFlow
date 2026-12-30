@@ -32,9 +32,13 @@ async function api(page: Page, options: ApiOptions = {}) {
     const path = new URL(request.url()).pathname
     const method = request.method()
     if (path === '/api/auth/csrf') {
-      return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token } })
+      return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', parameterName: '_csrf', token } })
     }
-    if (method !== 'GET') {
+    if (path === '/api/oauth2/authorization/google' && method === 'POST') {
+      const form = new URLSearchParams(request.postData() ?? '')
+      writes.push({ method, path, body: Object.fromEntries(form), csrf: form.get('_csrf') ?? undefined })
+      if (form.get('_csrf') !== token) return route.fulfill({ status: 403 })
+    } else if (method !== 'GET') {
       writes.push({ method, path, body: request.postDataJSON(), csrf: request.headers()['x-csrf-token'] })
       if (request.headers()['x-csrf-token'] !== token) return route.fulfill({ status: 403 })
     }
@@ -478,7 +482,39 @@ test('primeiro acesso com Google abre a biblioteca e o logout usa o CSRF da sess
   await expect(page.getByText('Adicione seu primeiro livro para começar.')).toBeVisible()
   await page.getByRole('button', { name: 'Sair', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Entrar', exact: true })).toBeVisible()
-  expect(writes.map(write => [write.path, write.csrf])).toEqual([['/api/auth/logout', 'after-login']])
+  expect(writes[0]).toMatchObject({
+    method: 'POST', path: '/api/oauth2/authorization/google', csrf: 'before-login',
+    body: { accepted: 'true', termsVersion: '1' },
+  })
+  expect(writes[1]).toMatchObject({ path: '/api/auth/logout', csrf: 'after-login' })
+})
+
+test('primeiro acesso pelo botão Entrar orienta a aceitar os termos', async ({ page }) => {
+  const writes = await api(page, { authenticated: false })
+  await page.route('**/api/oauth2/authorization/google', route =>
+    route.fulfill({ status: 302, headers: { location: '/?login=consent' } }), { times: 1 })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click()
+  await page.getByRole('link', { name: 'Entrar com Google' }).click()
+  await expect(page.getByRole('alert')).toContainText('aceite os termos')
+  await page.getByRole('button', { name: 'Começar', exact: true }).click()
+  await expect(page.getByRole('checkbox')).not.toBeChecked()
+  await expect(page.getByRole('button', { name: 'Criar conta com Google' })).toBeDisabled()
+  expect(writes).toHaveLength(0)
+})
+
+test('permite tentar o cadastro novamente se a sessão não puder ser validada', async ({ page }) => {
+  const writes = await api(page, { authenticated: false })
+  await page.route('**/api/auth/csrf', route => route.fulfill({ status: 503 }), { times: 1 })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Começar', exact: true }).click()
+  await page.getByRole('checkbox').check()
+  const signup = page.getByRole('button', { name: 'Criar conta com Google' })
+  await signup.click()
+  await expect(page.getByRole('alert')).toContainText('Serviço indisponível')
+  expect(writes).toHaveLength(0)
+  await signup.click()
+  await expect(page.getByRole('heading', { name: 'Em leitura' })).toBeVisible()
 })
 
 test('exibe o limite de tentativas no login', async ({ page }) => {
