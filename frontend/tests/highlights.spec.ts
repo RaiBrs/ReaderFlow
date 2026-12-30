@@ -299,7 +299,9 @@ test('abre Mapas pela navegação, vincula um livro e só exclui após confirma�
     if (path === '/api/highlight-maps/map' && request.method() === 'DELETE') {
       expect(request.headers()['x-csrf-token']).toBe('reader')
       deletions++
-      return route.fulfill({ status: deletions === 1 ? 500 : 204 })
+      if (deletions === 1) return route.fulfill({ status: 500 })
+      if (deletions === 2) return route.fulfill({ status: 200, json: { deleted: false } })
+      return route.fulfill({ status: 204 })
     }
     throw new Error('Requisição inesperada ' + path)
   })
@@ -329,9 +331,12 @@ test('abre Mapas pela navegação, vincula um livro e só exclui após confirma�
   await remove.click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('button', { name: 'Excluir mapa' }).click()
-  await expect(dialog.getByRole('alert')).toBeVisible()
+  await expect(dialog.getByRole('alert')).toContainText('Serviço indisponível')
+  await dialog.getByRole('button', { name: 'Excluir mapa' }).click()
+  await expect(dialog.getByRole('alert')).toHaveText('A API não confirmou a exclusão.')
+  await expect(card).toBeVisible()
   await dialog.getByRole('button', { name: 'Excluir mapa' }).click()
   await expect(dialog).toHaveCount(0)
   await expect(card).toHaveCount(0)
-  expect(deletions).toBe(2)
+  expect(deletions).toBe(3)
 })

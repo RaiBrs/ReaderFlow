@@ -84,7 +84,7 @@ export async function saveHighlightMap(name: string, bookId: string, id?: string
 }
 
 export async function deleteHighlightMap(id: string) {
-  await write('/highlight-maps/' + encodeURIComponent(id), undefined, 'DELETE')
+  await writeNoContent('/highlight-maps/' + encodeURIComponent(id), 'DELETE')
 }
 
 function linkPath(mapId: string) {
@@ -103,12 +103,12 @@ export async function saveHighlight(bookId: string, data: Omit<Highlight, 'id'>,
 }
 
 export async function deleteHighlight(bookId: string, id: string) {
-  await write(highlightPath(bookId) + '/' + encodeURIComponent(id), undefined, 'DELETE')
+  await writeNoContent(highlightPath(bookId) + '/' + encodeURIComponent(id), 'DELETE')
 }
 
 export async function changeLink(mapId: string, first: string, second: string, remove = false) {
   const path = linkPath(mapId) + '/' + encodeURIComponent(first) + '/' + encodeURIComponent(second)
-  await write(path, undefined, remove ? 'DELETE' : 'PUT')
+  await writeNoContent(path, remove ? 'DELETE' : 'PUT')
 }
 
 export function errorMessage(error: unknown) {
@@ -188,6 +188,14 @@ async function write(path: string, body?: object, method = 'POST') {
   })
 }
 
+async function writeNoContent(path: string, method: 'DELETE' | 'PUT') {
+  // request só retorna undefined quando o servidor responde com HTTP 204.
+  const result = await write(path, undefined, method)
+  if (result !== undefined) {
+    throw new Error(method === 'DELETE' ? 'A API não confirmou a exclusão.' : 'A API não confirmou a conexão.')
+  }
+}
+
 export async function logout() {
   await write('/auth/logout')
 }
@@ -203,8 +211,7 @@ export async function listBooks(signal?: AbortSignal) {
 }
 
 export async function deleteBook(id: string) {
-  const result = await write('/books/' + encodeURIComponent(id), undefined, 'DELETE')
-  if (result !== undefined) throw new Error('A API não confirmou a exclusão.')
+  await writeNoContent('/books/' + encodeURIComponent(id), 'DELETE')
 }
 
 export async function addBook(title: string, author: string, totalPages: number) {
