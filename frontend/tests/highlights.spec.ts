@@ -123,6 +123,13 @@ test('encontra o mesmo destaque com e sem acentos no livro e no mapa', async ({ 
   await expect(results).toHaveCount(2)
   await search.fill('pag. 30')
   await expect(results).toHaveText([/Outra ideia/])
+  await page.getByRole('button', { name: 'Mapa', exact: true }).click()
+  await expect(search).toHaveCount(0)
+  await page.getByRole('button', { name: 'Lista', exact: true }).click()
+  await expect(search).toHaveValue('pag. 30')
+  await expect(results).toHaveText([/Outra ideia/])
+  await search.fill('   ')
+  await expect(results).toHaveCount(2)
 })
 
 test('registra uma página, conecta ideias entre livros e revisita o mapa', async ({ page }) => {
