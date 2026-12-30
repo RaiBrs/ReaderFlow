@@ -547,6 +547,76 @@ test('recusa listagem com IDs repetidos antes de oferecer exclusão', async ({ p
   await expect(page.getByRole('article')).toHaveCount(0)
 })
 
+test('inicia uma nova leitura pela Biblioteca e preserva os livros em andamento', async ({ page }) => {
+  const writes = await api(page)
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
+  await page.getByRole('button', { name: 'Adicionar livro' }).click()
+  await page.getByLabel('Título').fill('Crime e Castigo')
+  await page.getByLabel('Autor').fill('Fyodor Dostoyevsky')
+  await page.getByLabel('Total de páginas').fill('600')
+  await page.getByRole('button', { name: 'Salvar', exact: true }).click()
+  await expect(page.getByText('Página 0 de 600')).toBeVisible()
+  await page.getByRole('button', { name: 'Em leitura', exact: true }).click()
+  const list = page.getByRole('list', { name: 'Livros em leitura' })
+  await expect(list.getByRole('heading')).toHaveText([reading.title])
+  const start = page.getByRole('button', { name: 'Nova leitura' })
+  await start.click()
+  const dialog = page.getByRole('dialog', { name: 'Nova leitura' })
+  await expect(dialog.getByRole('button', { name: /Crime e Castigo/ })).toContainText('Fyodor Dostoyevsky')
+  await expect(dialog.getByText(reading.title)).toHaveCount(0)
+  await expect(dialog.getByText(completed.title)).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(start).toBeFocused()
+  expect(writes).toHaveLength(1)
+  await start.press('Enter')
+  await dialog.getByRole('button', { name: /Crime e Castigo/ }).press('Enter')
+  await expect(dialog).toHaveCount(0)
+  await expect(list.getByRole('heading')).toHaveText(['Crime e Castigo', reading.title])
+  await expect(list.getByText('Página 1 de 600')).toBeVisible()
+  expect(writes[1]).toMatchObject({
+    method: 'PATCH', path: '/api/books/created-book/progress',
+    body: { currentPage: 1, expected: { currentPage: 0 } },
+  })
+  await page.reload()
+  await expect(list.getByText('Página 1 de 600')).toBeVisible()
+  await start.click()
+  await dialog.getByRole('button', { name: 'Abrir biblioteca' }).click()
+  await expect(page.getByRole('heading', { name: 'Biblioteca' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Crime e Castigo' })).toHaveCount(1)
+})
+
+test('nova leitura preserva o progresso iniciado em outra aba', async ({ page, context }) => {
+  const book: Book = { ...reading, currentPage: 0, remainingPages: 1000, progressPercent: 0, status: 'QUERO_LER' }
+  const writes = await api(context, { books: [book] })
+  const other = await context.newPage()
+  for (const tab of [page, other]) {
+    await tab.goto('/')
+    await tab.getByRole('button', { name: 'Nova leitura' }).click()
+  }
+  await page.getByRole('button', { name: /O Conde de Monte Cristo/ }).click()
+  await expect(page.getByText('Página 1 de 1.000')).toBeVisible()
+  await page.getByRole('button', { name: /Atualizar página de/ }).click()
+  await page.getByLabel('Página atual').fill('50')
+  await page.getByRole('button', { name: 'Salvar', exact: true }).click()
+  await expect(page.getByText('Página 50 de 1.000')).toBeVisible()
+  await other.getByRole('button', { name: /O Conde de Monte Cristo/ }).click()
+  await expect(other.getByRole('alert')).toContainText('O livro foi alterado.')
+  await other.getByRole('button', { name: 'Cancelar' }).click()
+  await expect(other.getByText('Página 50 de 1.000')).toBeVisible()
+  expect(writes).toHaveLength(3)
+})
+
+test('nova leitura não conclui automaticamente um livro de uma página', async ({ page }) => {
+  const writes = await api(page, { books: [{
+    ...reading, title: 'Poema', totalPages: 1, currentPage: 0, remainingPages: 1, progressPercent: 0, status: 'QUERO_LER',
+  }] })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Nova leitura' }).click()
+  await expect(page.getByRole('button', { name: /Poema/ })).toBeDisabled()
+  expect(writes).toHaveLength(0)
+})
+
 test('restaura a sessão, filtra LENDO e mantém concluídos na Biblioteca', async ({ page }) => {
   await api(page)
   await page.goto('/')

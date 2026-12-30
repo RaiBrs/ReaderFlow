@@ -313,6 +313,20 @@ progress::-moz-progress-bar { background: var(--orange); border-radius: 3px; }
 .empty { justify-items: start; }
 dialog { width: min(420px, calc(100% - 32px)); color: var(--text); }
 dialog::backdrop { background: rgb(0 0 0 / 65%); }
+.reading-choice {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+.reading-choice small { color: var(--muted); }
+.reading-choice:enabled:hover { border-color: var(--accent); }
+.reading-choice:disabled { cursor: default; }
 .actions { justify-content: flex-end; gap: 24px; }
 
 @media (max-width: 720px) {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type SubmitEvent } from 'react'
 import {
   addBook,
   BookEditConflict,
@@ -17,7 +17,11 @@ import { BookHighlights, HighlightMaps } from './Highlights'
 const number = new Intl.NumberFormat('pt-BR')
 const titleOrder = new Intl.Collator('pt-BR')
 
-type Editor = { mode: 'new' } | { mode: 'details' | 'progress' | 'delete', book: Book }
+type Editor = { mode: 'new' } | { mode: 'start' } | { mode: 'details' | 'progress' | 'delete', book: Book }
+
+function compareTitles(a: Book, b: Book) {
+  return titleOrder.compare(a.title, b.title) || a.id.localeCompare(b.id)
+}
 
 function BookCard({ book, library, onEdit, onOpen }: {
   book: Book
@@ -76,8 +80,11 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const visible = library
-    ? [...books].sort((a, b) => titleOrder.compare(a.title, b.title) || a.id.localeCompare(b.id))
+    ? [...books].sort(compareTitles)
     : books.filter(book => book.status === 'LENDO')
+  const available = editing?.mode === 'start'
+    ? books.filter(book => book.status === 'QUERO_LER' && book.currentPage === 0).sort(compareTitles)
+    : []
   const count = visible.length === 1 ? '1 livro' : visible.length + ' livros'
 
   useEffect(() => {
@@ -108,16 +115,20 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
     }
   }
 
-  async function save(event: FormEvent<HTMLFormElement>) {
+  async function save(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!editing || editing.mode === 'delete' || busy) return
     const form = event.currentTarget
-    const data = new FormData(form)
+    const data = new FormData(form, event.nativeEvent.submitter)
     setBusy(true)
     setError('')
     try {
       let saved: Book
-      if (editing.mode === 'progress') {
+      if (editing.mode === 'start') {
+        const book = available.find(item => item.id === data.get('bookId'))
+        if (!book || book.totalPages === 1) return
+        saved = await updatePage(book, 1)
+      } else if (editing.mode === 'progress') {
         saved = await updatePage(conflict?.current ?? editing.book, Number(data.get('currentPage')))
       } else {
         const title = String(data.get('title')).trim()
@@ -143,20 +154,22 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
       }
       if (editing.mode === 'new') {
         setBooks(current => [saved, ...current])
-        setNotice('Livro adicionado. Atualize a página para iniciar a leitura.')
+        setNotice('Livro adicionado. Para começar, abra Em leitura e escolha Nova leitura.')
       } else {
         // Alterar o total também pode mudar o status calculado pela API.
         setBooks(current => current.map(book => book.id === saved.id ? saved : book))
         const moved = !library && saved.status !== 'LENDO'
-        const success = editing.mode === 'details' ? 'Livro atualizado.' : 'Página atualizada.'
+        const success = editing.mode === 'start' ? 'Leitura iniciada: ' + saved.title + '.'
+          : editing.mode === 'details' ? 'Livro atualizado.' : 'Página atualizada.'
         setNotice(moved ? saved.title + ' está na Biblioteca.' : success)
       }
       dialog.current?.close()
     } catch (error) {
       if (error instanceof SessionExpired) onExit(error.message)
       else if (error instanceof BookEditConflict) {
-        setConflict(error)
         setBooks(current => current.map(book => book.id === error.current.id ? error.current : book))
+        if (editing.mode === 'start') setError(error.message)
+        else setConflict(error)
       } else setError(errorMessage(error))
     } finally {
       setBusy(false)
@@ -220,7 +233,9 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
             <h1 ref={heading} tabIndex={-1}>{library ? 'Biblioteca' : 'Em leitura'}</h1>
             <p>{count} {library ? 'na biblioteca' : 'em andamento'}</p>
           </div>
-          {library && <button className="primary" onClick={() => openEditor({ mode: 'new' })}>Adicionar livro</button>}
+          {library
+            ? <button className="primary" onClick={() => openEditor({ mode: 'new' })}>Adicionar livro</button>
+            : <button className="primary" onClick={() => openEditor({ mode: 'start' })}>Nova leitura</button>}
         </div>
         <div role="status">{notice}</div>
         {visible.length > 0 ? (
@@ -230,7 +245,7 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
             </ul>
         ) : (
             <div className="empty">
-              <p>{books.length ? 'Abra um livro da Biblioteca para atualizar a página e começar a leitura.' : 'Adicione seu primeiro livro para começar.'}</p>
+              <p>{books.length ? 'Escolha Nova leitura para começar um livro da Biblioteca.' : 'Adicione seu primeiro livro para começar.'}</p>
               {!library && <button className="outline" onClick={() => showLibrary(true)}>Abrir biblioteca</button>}
             </div>
         )}
@@ -254,6 +269,31 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
               </button>
             </div>
           </div>
+        ) : editing.mode === 'start' ? (
+          <form onSubmit={save}>
+            <h2 id="editor-title">Nova leitura</h2>
+            {available.length > 0 ? <>
+              <p>Escolha um livro para começar na página 1.</p>
+              <ul className="list books" aria-label="Livros ainda não iniciados">
+                {available.map(book => <li key={book.id}>
+                  <button className="reading-choice" name="bookId" value={book.id} disabled={busy || book.totalPages === 1}>
+                    <strong>{book.title}</strong>
+                    {book.author && <small>{book.author}</small>}
+                    {book.totalPages === 1 && <small>Uma página. Atualize pela Biblioteca para concluir.</small>}
+                  </button>
+                </li>)}
+              </ul>
+            </> : <p>Não há livros por iniciar. Adicione um livro à Biblioteca para começar.</p>}
+            {error && <p role="alert">{error}</p>}
+            {busy && <p role="status">Iniciando leitura…</p>}
+            <div className="actions">
+              <button type="button" disabled={busy} onClick={() => dialog.current?.close()}>Cancelar</button>
+              {!available.length && <button type="button" className="primary" onClick={() => {
+                dialog.current?.close()
+                showLibrary(true)
+              }}>Abrir biblioteca</button>}
+            </div>
+          </form>
         ) : <form onSubmit={save}>
           <h2 id="editor-title">{editing.mode === 'progress' ? 'Atualizar página' : selected ? 'Editar livro' : 'Adicionar livro'}</h2>
           {editing.mode === 'progress' ? (
