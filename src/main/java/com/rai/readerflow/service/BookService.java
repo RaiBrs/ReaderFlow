@@ -49,9 +49,10 @@ public class BookService {
         Book book = lockBook(ownerId, bookId);
         BookData.Fields changes = patch.changes();
         BookData.Fields expected = patch.expected();
-        if ((changes.title() != null && !book.title().equals(expected.title()))
+        if (expected != null && (
+                (changes.title() != null && !book.title().equals(expected.title()))
                 || (patch.authorProvided() && !Objects.equals(book.author(), expected.author()))
-                || (changes.totalPages() != null && !Objects.equals(book.totalPages(), expected.totalPages()))) {
+                || (changes.totalPages() != null && !Objects.equals(book.totalPages(), expected.totalPages())))) {
             throw new BookEditConflict(response(book));
         }
 
@@ -76,9 +77,9 @@ public class BookService {
     }
 
     @Transactional
-    public BookData.Response updateProgress(UUID ownerId, UUID bookId, int page, int expectedPage) {
+    public BookData.Response updateProgress(UUID ownerId, UUID bookId, int page, Integer expectedPage) {
         Book book = lockBook(ownerId, bookId);
-        if (book.currentPage() != expectedPage) {
+        if (expectedPage != null && book.currentPage() != expectedPage) {
             throw new BookEditConflict(response(book));
         }
         if (page < 0 || page > book.totalPages()) {

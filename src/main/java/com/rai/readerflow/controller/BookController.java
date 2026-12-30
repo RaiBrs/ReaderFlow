@@ -44,7 +44,8 @@ public class BookController {
     @PatchMapping("/{bookId}")
     BookData.Response update(Principal principal, @PathVariable UUID bookId, @RequestBody Map<String, Object> body) {
         JsonFields.allowOnly(body, "title", "author", "totalPages", "expected");
-        BookData.Patch patch = new BookData.Patch(fields(body), fields(JsonFields.expected(body)),
+        Map<?, ?> expected = JsonFields.expected(body);
+        BookData.Patch patch = new BookData.Patch(fields(body), expected == null ? null : fields(expected),
                 body.containsKey("author"));
         return books.update(UUID.fromString(principal.getName()), bookId, patch);
     }
@@ -60,9 +61,10 @@ public class BookController {
     BookData.Response updateProgress(
             Principal principal, @PathVariable UUID bookId, @RequestBody Map<String, Object> body) {
         JsonFields.allowOnly(body, "currentPage", "expected");
+        Map<?, ?> expected = JsonFields.expected(body);
         return books.updateProgress(
                 UUID.fromString(principal.getName()), bookId, JsonFields.integer(body, "currentPage", true),
-                JsonFields.integer(JsonFields.expected(body), "currentPage", true));
+                expected == null ? null : JsonFields.integer(expected, "currentPage", true));
     }
 
     @DeleteMapping("/{bookId}")

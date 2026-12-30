@@ -427,11 +427,36 @@ class LibraryApiTests {
     }
 
     @Test
-    void rejectsMissingOrMismatchedExpectedFields() throws Exception {
+    void acceptsLegacyPatchesAndDetectsConflictsWithNewClients() throws Exception {
+        Client reader = googleLogin();
+        String book = createBook(reader, "Livro", 100);
+        mvc.perform(json(patch(book), reader, """
+                {"title":"Edição antiga","author":"Ana","totalPages":120}
+                """)).andExpect(status().isOk()).andExpect(jsonPath("$.title").value("Edição antiga"))
+                .andExpect(jsonPath("$.author").value("Ana")).andExpect(jsonPath("$.totalPages").value(120));
+        mvc.perform(json(patch(book), reader, """
+                {"author":null}
+                """)).andExpect(status().isOk()).andExpect(jsonPath("$.author").isEmpty());
+        mvc.perform(json(patch(book + "/progress"), reader, """
+                {"currentPage":10}
+                """)).andExpect(status().isOk()).andExpect(jsonPath("$.currentPage").value(10));
+        mvc.perform(json(patch(book), reader, """
+                {"title":"Edição nova","expected":{"title":"Livro"}}
+                """)).andExpect(status().isConflict()).andExpect(jsonPath("$.current.title").value("Edição antiga"));
+        mvc.perform(json(patch(book + "/progress"), reader, """
+                {"currentPage":20,"expected":{"currentPage":0}}
+                """)).andExpect(status().isConflict()).andExpect(jsonPath("$.current.currentPage").value(10));
+        mvc.perform(json(patch(book), reader, """
+                {"title":"Edição nova","expected":{"title":"Edição antiga"}}
+                """)).andExpect(status().isOk()).andExpect(jsonPath("$.title").value("Edição nova"));
+    }
+
+    @Test
+    void rejectsMalformedOrMismatchedExpectedFields() throws Exception {
         Client reader = googleLogin();
         String book = createBook(reader, "Livro", 100);
         for (String body : new String[]{
-                "{\"title\":\"Novo\"}", "{\"title\":\"Novo\",\"expected\":null}",
+                "{}", "{\"expected\":{}}", "{\"title\":\"Novo\",\"expected\":null}",
                 "{\"title\":\"Novo\",\"expected\":[]}", "{\"title\":\"Novo\",\"expected\":{}}",
                 "{\"title\":\"Novo\",\"expected\":{\"title\":null}}",
                 "{\"author\":null,\"expected\":{\"title\":\"Livro\"}}",
@@ -439,8 +464,12 @@ class LibraryApiTests {
                 "{\"title\":\"Novo\",\"expected\":{\"title\":\"Livro\",\"author\":null}}"}) {
             mvc.perform(json(patch(book), reader, body)).andExpect(status().isBadRequest());
         }
-        mvc.perform(json(patch(book + "/progress"), reader, "{\"currentPage\":10}"))
-                .andExpect(status().isBadRequest());
+        for (String body : new String[]{
+                "{\"currentPage\":10,\"expected\":null}", "{\"currentPage\":10,\"expected\":{}}",
+                "{\"currentPage\":10,\"expected\":{\"currentPage\":null}}",
+                "{\"currentPage\":10,\"expected\":{\"currentPage\":0,\"title\":\"Livro\"}}"}) {
+            mvc.perform(json(patch(book + "/progress"), reader, body)).andExpect(status().isBadRequest());
+        }
         mvc.perform(request(get(book), reader)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.title").value("Livro"))
                 .andExpect(jsonPath("$.currentPage").value(0));

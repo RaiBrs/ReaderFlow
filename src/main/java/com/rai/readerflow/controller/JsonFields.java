@@ -18,7 +18,12 @@ final class JsonFields {
     static Map<?, ?> expected(Map<String, Object> body) {
         Set<String> changed = new HashSet<>(body.keySet());
         changed.remove("expected");
-        if (changed.isEmpty() || !(body.get("expected") instanceof Map<?, ?> expected)
+        if (changed.isEmpty()) {
+            throw ApiException.invalid("Informe pelo menos um campo para alterar.");
+        }
+        // Durante a transição, abas antigas ainda enviam PATCH sem expected.
+        if (!body.containsKey("expected")) return null;
+        if (!(body.get("expected") instanceof Map<?, ?> expected)
                 || !expected.keySet().equals(changed)) {
             throw ApiException.invalid("Informe em expected o valor original de cada campo alterado.");
         }
