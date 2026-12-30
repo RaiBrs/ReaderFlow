@@ -89,6 +89,9 @@ test('registra uma página, conecta ideias entre livros e revisita o mapa', asyn
     [first.id, []], [second.id, [{ id: 'second-note', page: null, content: 'Uma voz pouco confiável' }]],
   ])
   let links: HighlightLink[] = []
+  let failDisconnect = true
+  let releaseConnection!: () => void
+  const pendingConnection = new Promise<void>(resolve => { releaseConnection = resolve })
   const maps: { id: string, name: string, bookId: string | null }[] = [
     { id: 'other-map', name: 'Conexões existentes', bookId: null },
   ]
@@ -127,10 +130,15 @@ test('registra uma página, conecta ideias entre livros e revisita o mapa', asyn
       return route.fulfill({ status: 201, json: note })
     }
     if (path === '/api/highlight-maps/prison/links/first-note/second-note' && method === 'PUT') {
+      await pendingConnection
       links = [{ firstId: 'first-note', secondId: 'second-note' }]
       return route.fulfill({ status: 204 })
     }
     if (path === '/api/highlight-maps/prison/links/second-note/first-note' && method === 'DELETE') {
+      if (failDisconnect) {
+        failDisconnect = false
+        return route.fulfill({ status: 503 })
+      }
       links = []
       return route.fulfill({ status: 204 })
     }
@@ -165,7 +173,23 @@ test('registra uma página, conecta ideias entre livros e revisita o mapa', asyn
   await page.getByRole('button', { name: 'Criar mapa' }).click()
   await page.getByLabel('Conectar a outro destaque').selectOption('second-note')
   await page.getByRole('button', { name: 'Conectar', exact: true }).click()
+  const navigation = page.getByRole('navigation', { name: 'Leituras' })
+  const back = page.getByRole('button', { name: 'Voltar aos mapas' })
+  const openBook = page.getByRole('button', { name: 'Abrir livro' })
+  try {
+    await expect(page.getByRole('status')).toHaveText('Atualizando conexão…')
+    await expect(back).toBeDisabled()
+    await expect(openBook).toBeDisabled()
+    await expect(navigation.getByRole('button', { name: 'Biblioteca' })).toBeDisabled()
+    await expect(navigation.getByRole('button', { name: 'Em leitura' })).toBeDisabled()
+    await expect(mapButton).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Sair' })).toBeDisabled()
+  } finally {
+    releaseConnection()
+  }
   await expect(page.getByText('Destaques conectados.')).toBeVisible()
+  await expect(back).toBeEnabled()
+  await expect(openBook).toBeEnabled()
   await page.getByRole('button', { name: 'Em leitura', exact: true }).click()
   await page.getByRole('button', { name: 'Destaques de Monte Cristo' }).click()
   await mapButton.click()
@@ -178,7 +202,13 @@ test('registra uma página, conecta ideias entre livros e revisita o mapa', asyn
   await gallery.getByRole('button', { name: 'Dantès na prisão Monte Cristo', exact: true }).click()
   await page.getByRole('button', { name: /Uma voz pouco confiável/ }).click()
   await expect(page.getByText('Uma voz pouco confiável', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Desconectar' }).click()
+  const disconnect = page.getByRole('button', { name: 'Desconectar' })
+  await disconnect.click()
+  await expect(page.getByRole('alert')).toContainText('Serviço indisponível')
+  await expect(back).toBeEnabled()
+  await expect(mapButton).toBeEnabled()
+  await expect(disconnect).toBeEnabled()
+  await disconnect.click()
   await expect(page.getByText('Conexão removida.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Desconectar' })).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)

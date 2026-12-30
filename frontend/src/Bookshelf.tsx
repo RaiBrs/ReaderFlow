@@ -65,6 +65,7 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
   const [editing, setEditing] = useState<Editor | null>(null)
   const selected = editing?.mode === 'details' ? editing.book : null
   const [busy, setBusy] = useState(false)
+  const [linkPending, setLinkPending] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const dialog = useRef<HTMLDialogElement>(null)
@@ -167,17 +168,18 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
         <div className="bar">
           <Brand />
           <nav aria-label="Leituras">
-            <button aria-pressed={!mapView && library} onClick={() => showLibrary(true)}>Biblioteca</button>
-            <button aria-pressed={!mapView && !library} onClick={() => showLibrary(false)}>Em leitura</button>
-            <button aria-pressed={mapView} onClick={() => {
+            <button disabled={linkPending} aria-pressed={!mapView && library} onClick={() => showLibrary(true)}>Biblioteca</button>
+            <button disabled={linkPending} aria-pressed={!mapView && !library} onClick={() => showLibrary(false)}>Em leitura</button>
+            <button disabled={linkPending} aria-pressed={mapView} onClick={() => {
               showLibrary(false)
               setMapView(true)
             }}>Mapas</button>
           </nav>
-          <button className="logout" disabled={busy} onClick={signOut}>Sair</button>
+          <button className="logout" disabled={busy || linkPending} onClick={signOut}>Sair</button>
         </div>
       </header>
       {mapView ? <HighlightMaps books={books} onExit={onExit} onLibrary={() => showLibrary(true)}
+          linkPending={linkPending} onLinkPendingChange={setLinkPending}
           openBook={id => { setOpenedId(id); setMapView(false) }} />
         : openedBook ? <BookHighlights key={openedBook.id} book={openedBook} onBack={() => {
             setOpenedId(null)

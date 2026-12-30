@@ -174,9 +174,14 @@ export function BookHighlights({ book, onBack, onExit, onProgress, notice: progr
   )
 }
 
-type MapNavigation = { onExit: Exit, openBook: (id: string) => void }
+type MapNavigation = {
+  onExit: Exit
+  openBook: (id: string) => void
+  linkPending: boolean
+  onLinkPendingChange: (pending: boolean) => void
+}
 
-export function HighlightMaps({ onExit, openBook, books, onLibrary }: MapNavigation & {
+export function HighlightMaps({ onExit, openBook, books, onLibrary, linkPending, onLinkPendingChange }: MapNavigation & {
   books: Book[]
   onLibrary: () => void
 }) {
@@ -233,6 +238,7 @@ export function HighlightMaps({ onExit, openBook, books, onLibrary }: MapNavigat
   }
 
   if (selected) return <HighlightLibrary key={selected.id} map={selected}
+    linkPending={linkPending} onLinkPendingChange={onLinkPendingChange}
     onBack={() => {
       setSelected(null)
       requestAnimationFrame(() => heading.current?.focus())
@@ -316,7 +322,9 @@ function excerpt(item: HighlightEntry) {
   return line.length > 75 ? line.slice(0, 74) + '…' : line
 }
 
-function HighlightLibrary({ onExit, openBook, onBack, map }: MapNavigation & { map: HighlightMap, onBack: () => void }) {
+function HighlightLibrary({
+  onExit, openBook, onBack, map, linkPending, onLinkPendingChange,
+}: MapNavigation & { map: HighlightMap, onBack: () => void }) {
   const [load] = useState(() => async () => {
     const [entries, links] = await Promise.all([listHighlightEntries(), listHighlightLinks(map.id)])
     return { entries, links }
@@ -325,7 +333,6 @@ function HighlightLibrary({ onExit, openBook, onBack, map }: MapNavigation & { m
   const [focusedId, setFocusedId] = useState<string>()
   const [mode, setMode] = useState<'list' | 'map'>('map')
   const [target, setTarget] = useState('')
-  const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [query, setQuery] = useState('')
@@ -349,8 +356,8 @@ function HighlightLibrary({ onExit, openBook, onBack, map }: MapNavigation & { m
   }
 
   async function connect(other: string, remove = false) {
-    if (!focused || busy || !other) return
-    setBusy(true)
+    if (!focused || linkPending || !other) return
+    onLinkPendingChange(true)
     setError('')
     setNotice('')
     try {
@@ -369,13 +376,13 @@ function HighlightLibrary({ onExit, openBook, onBack, map }: MapNavigation & { m
       if (problem instanceof SessionExpired) onExit(problem.message)
       else setError(errorMessage(problem))
     } finally {
-      setBusy(false)
+      onLinkPendingChange(false)
     }
   }
 
   return (
     <main className="highlights">
-      <button className="back-link" autoFocus onClick={onBack}>← Voltar aos mapas</button>
+      <button className="back-link" autoFocus disabled={linkPending} onClick={onBack}>← Voltar aos mapas</button>
       <div className="highlights-heading">
         <h1>{map.name}</h1>
         <nav aria-label="Visualização dos destaques">
@@ -393,7 +400,7 @@ function HighlightLibrary({ onExit, openBook, onBack, map }: MapNavigation & { m
           <label>Buscar destaques<input type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
           {results?.length ? <ul className="list books">
             {results.map(item => <li key={item.id}>
-              <button className="highlight-choice" aria-pressed={focused.id === item.id} disabled={busy} onClick={() => focus(item.id)}>
+              <button className="highlight-choice" aria-pressed={focused.id === item.id} disabled={linkPending} onClick={() => focus(item.id)}>
                 <span>{excerpt(item)}</span><small>{item.bookTitle} · {pageLabel(item)}</small>
               </button>
             </li>)}
@@ -403,29 +410,29 @@ function HighlightLibrary({ onExit, openBook, onBack, map }: MapNavigation & { m
           <div className={mode === 'map' ? 'map-center' : undefined}>
             <p className="highlight-page">{focused.bookTitle} · {pageLabel(focused)}</p>
             <p className="highlight-text">{focused.content ?? 'Página marcada'}</p>
-            <button onClick={() => openBook(focused.bookId)}>Abrir livro ↗</button>
+            <button disabled={linkPending} onClick={() => openBook(focused.bookId)}>Abrir livro ↗</button>
           </div>
           <h2 className={mode === 'map' && neighbors.length ? 'visually-hidden' : undefined}>Conexões</h2>
           {neighbors.length === 0 && <p>Conecte este destaque a outra ideia da sua biblioteca.</p>}
           {neighbors.length > 0 && <ul className={mode === 'map' ? 'map-branches books' : 'list books'}>
             {neighbors.map(item => <li key={item.id} className="highlight-row">
-              <button className="connection-node" disabled={busy} onClick={() => focus(item.id)}>
+              <button className="connection-node" disabled={linkPending} onClick={() => focus(item.id)}>
                 {excerpt(item)}<small>{item.bookTitle} · {pageLabel(item)}</small>
               </button>
-              <button className="danger" disabled={busy} onClick={() => connect(item.id, true)}>Desconectar</button>
+              <button className="danger" disabled={linkPending} onClick={() => connect(item.id, true)}>Desconectar</button>
             </li>)}
           </ul>}
           {choices.length > 0 && <form onSubmit={event => { event.preventDefault(); void connect(target) }}>
             <label>Conectar a outro destaque
-              <select value={target} disabled={busy} required onChange={event => setTarget(event.target.value)}>
+              <select value={target} disabled={linkPending} required onChange={event => setTarget(event.target.value)}>
                 <option value="">Escolha um destaque</option>
                 {choices.map(item => <option key={item.id} value={item.id}>{item.bookTitle} · {excerpt(item)}</option>)}
               </select>
             </label>
-            <button className="primary" disabled={busy || !target}>{busy ? 'Aguarde…' : 'Conectar'}</button>
+            <button className="primary" disabled={linkPending || !target}>Conectar</button>
           </form>}
           {error && <p role="alert">{error}</p>}
-          <p role="status">{notice}</p>
+          <p role="status">{linkPending ? 'Atualizando conexão…' : notice}</p>
         </section>
       </div>}
     </main>
