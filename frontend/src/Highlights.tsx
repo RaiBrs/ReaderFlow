@@ -37,6 +37,18 @@ function pageLabel(item: Highlight) {
   return item.page === null ? 'Sem página' : 'Pág. ' + item.page
 }
 
+function textExcerpt(item: Highlight) {
+  const line = item.content?.trim().replace(/\s+/g, ' ') ?? ''
+  return line.length > 75 ? line.slice(0, 74) + '…' : line
+}
+
+function highlightLabel(item: Highlight, bookTitle?: string) {
+  const book = bookTitle ? ' de ' + bookTitle : ''
+  const page = item.page === null ? '' : ' da página ' + item.page
+  const text = textExcerpt(item)
+  return 'destaque' + book + page + (text ? ': ' + text : '')
+}
+
 function compareHighlights(first: Highlight, second: Highlight) {
   const firstPage = first.page ?? Number.MAX_SAFE_INTEGER
   const secondPage = second.page ?? Number.MAX_SAFE_INTEGER
@@ -144,8 +156,10 @@ export function BookHighlights({ book, onBack, onExit, onProgress, notice: progr
           {visible.map(item => <li key={item.id} className="highlight-row">
             <div><strong className="highlight-page">{pageLabel(item)}</strong><p className="highlight-text">{item.content ?? 'Página marcada'}</p></div>
             <div className="highlight-actions">
-              <button onClick={() => open({ mode: 'edit', item })}>Editar</button>
-              <button className="danger" onClick={() => open({ mode: 'delete', item })}>Excluir</button>
+              <button aria-label={'Editar ' + highlightLabel(item)}
+                onClick={() => open({ mode: 'edit', item })}>Editar</button>
+              <button className="danger" aria-label={'Excluir ' + highlightLabel(item)}
+                onClick={() => open({ mode: 'delete', item })}>Excluir</button>
             </div>
           </li>)}
         </ul>}
@@ -317,9 +331,7 @@ function neighborsOf(id: string, links: HighlightLink[]) {
 }
 
 function excerpt(item: HighlightEntry) {
-  const line = item.content?.trim().replace(/\s+/g, ' ')
-  if (!line) return pageLabel(item) + ' · ' + item.bookTitle
-  return line.length > 75 ? line.slice(0, 74) + '…' : line
+  return textExcerpt(item) || pageLabel(item) + ' · ' + item.bookTitle
 }
 
 function HighlightLibrary({
@@ -423,7 +435,8 @@ function HighlightLibrary({
               <button className="connection-node" disabled={linkPending} onClick={() => focus(item.id)}>
                 {excerpt(item)}<small>{item.bookTitle} · {pageLabel(item)}</small>
               </button>
-              <button className="danger" disabled={linkPending} onClick={() => connect(item.id, true)}>Desconectar</button>
+              <button className="danger" disabled={linkPending} aria-label={'Desconectar ' + highlightLabel(item, item.bookTitle)}
+                onClick={() => connect(item.id, true)}>Desconectar</button>
             </li>)}
           </ul>}
           {choices.length > 0 && <form onSubmit={event => { event.preventDefault(); void connect(target) }}>
