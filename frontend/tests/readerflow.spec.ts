@@ -247,6 +247,40 @@ test('separa as ações e organiza a Biblioteca em uma grade responsiva', async 
   await expect(page.getByRole('heading', { name: reading.title })).toBeVisible()
 })
 
+test('mantém a ordem alfabética da Biblioteca ao adicionar, renomear e recarregar', async ({ page }) => {
+  await api(page, { books: [completed, { ...reading, title: 'Zoologia' }] })
+  await page.goto('/')
+  const library = page.getByRole('button', { name: 'Biblioteca', exact: true })
+  const titles = page.getByRole('list', { name: 'Livros da biblioteca' }).getByRole('heading')
+  await library.click()
+  await expect(titles).toHaveText(['Dom Casmurro', 'Zoologia'])
+
+  await page.getByRole('button', { name: 'Adicionar livro' }).click()
+  await page.getByLabel('Título').fill('Memórias')
+  await page.getByLabel('Total de páginas').fill('100')
+  await page.getByRole('button', { name: 'Salvar', exact: true }).click()
+  await expect(titles).toHaveText(['Dom Casmurro', 'Memórias', 'Zoologia'])
+
+  await page.getByRole('button', { name: 'Editar livro Zoologia' }).click()
+  await page.getByLabel('Título').fill('Álgebra')
+  await page.getByRole('button', { name: 'Salvar', exact: true }).click()
+  await expect(titles).toHaveText(['Álgebra', 'Dom Casmurro', 'Memórias'])
+  await page.reload()
+  await library.click()
+  await expect(titles).toHaveText(['Álgebra', 'Dom Casmurro', 'Memórias'])
+})
+
+test('desempata livros com o mesmo título pelo ID', async ({ page }) => {
+  await api(page, { books: [
+    { ...reading, id: 'b', title: 'Memórias', author: 'João' },
+    { ...reading, id: 'a', title: 'Memórias', author: 'Maria' },
+  ] })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
+  const cards = page.getByRole('list', { name: 'Livros da biblioteca' }).getByRole('article')
+  await expect(cards).toHaveText([/Maria/, /João/])
+})
+
 test('alinha cartões vizinhos quando só um título ocupa mais linhas', async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 800 })
   await api(page, { books: [
@@ -265,7 +299,7 @@ test('alinha cartões vizinhos quando só um título ocupa mais linhas', async (
       card.querySelector(selector)!.getBoundingClientRect().top),
     titleTextHeight: card.querySelector('h2 button')!.getBoundingClientRect().height,
   })))
-  expect(second.titleTextHeight).toBeGreaterThan(first.titleTextHeight)
+  expect(second.titleTextHeight).not.toBe(first.titleTextHeight)
   expect(first.width).toBe(second.width)
   expect(first.height).toBe(second.height)
   expect(first.lines).toEqual(second.lines)
@@ -351,7 +385,7 @@ test('conflito com destaque mantém o livro anterior e permite corrigir o total'
   await page.getByLabel('Total de páginas').fill('799')
   await page.getByRole('button', { name: 'Salvar' }).click()
   await expect(page.getByRole('alert')).toHaveText('Há um destaque acima do novo total de páginas.')
-  await expect(page.locator('article h2').first()).toHaveText(reading.title)
+  await expect(page.getByRole('heading', { name: reading.title })).toBeVisible()
   await expect(page.getByLabel('Título')).toHaveValue('Nova edição')
   await expect(page.getByLabel('Total de páginas')).toHaveValue('799')
   await page.getByLabel('Total de páginas').fill('800')
@@ -409,7 +443,7 @@ test('falha de exclusão preserva o livro e permite tentar novamente', async ({ 
   const confirm = page.getByRole('dialog').getByRole('button', { name: 'Excluir livro' })
   await confirm.click()
   await expect(page.getByRole('alert')).toHaveText('Livro não encontrado.')
-  await expect(page.locator('article h2').first()).toHaveText(reading.title)
+  await expect(page.getByRole('heading', { name: reading.title })).toBeVisible()
   await confirm.click()
   await expect(page.getByRole('status')).toContainText('Livro excluído')
 })

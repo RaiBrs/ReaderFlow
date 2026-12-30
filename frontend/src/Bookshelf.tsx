@@ -13,6 +13,7 @@ import { Brand } from './Brand'
 import { BookHighlights, HighlightMaps } from './Highlights'
 
 const number = new Intl.NumberFormat('pt-BR')
+const titleOrder = new Intl.Collator('pt-BR')
 
 type Editor = { mode: 'new' } | { mode: 'details' | 'progress' | 'delete', book: Book }
 
@@ -70,7 +71,9 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
   const [notice, setNotice] = useState('')
   const dialog = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
-  const visible = library ? books : books.filter(book => book.status === 'LENDO')
+  const visible = library
+    ? [...books].sort((a, b) => titleOrder.compare(a.title, b.title) || a.id.localeCompare(b.id))
+    : books.filter(book => book.status === 'LENDO')
   const count = visible.length === 1 ? '1 livro' : visible.length + ' livros'
 
   useEffect(() => {
