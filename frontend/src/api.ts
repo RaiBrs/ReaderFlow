@@ -56,24 +56,24 @@ function isLink(value: unknown): value is HighlightLink {
   return isObject(value) && typeof value.firstId === 'string' && typeof value.secondId === 'string'
 }
 
-async function readList<T>(path: string, isItem: (value: unknown) => value is T) {
-  const result = await request(path)
+async function readList<T>(path: string, isItem: (value: unknown) => value is T, signal?: AbortSignal) {
+  const result = await request(path, { signal })
   if (!Array.isArray(result) || !result.every(isItem)) throw new Error('Lista de destaques inválida.')
   return result
 }
 
 const highlightPath = (bookId: string) => '/books/' + encodeURIComponent(bookId) + '/highlights'
 
-export function listHighlights(bookId: string) {
-  return readList(highlightPath(bookId), isHighlight)
+export function listHighlights(bookId: string, signal?: AbortSignal) {
+  return readList(highlightPath(bookId), isHighlight, signal)
 }
 
-export function listHighlightEntries() {
-  return readList('/highlights', isEntry)
+export function listHighlightEntries(signal?: AbortSignal) {
+  return readList('/highlights', isEntry, signal)
 }
 
-export function listHighlightMaps() {
-  return readList('/highlight-maps', isMap)
+export function listHighlightMaps(signal?: AbortSignal) {
+  return readList('/highlight-maps', isMap, signal)
 }
 
 export async function saveHighlightMap(name: string, bookId: string, id?: string) {
@@ -91,8 +91,8 @@ function linkPath(mapId: string) {
   return '/highlight-maps/' + encodeURIComponent(mapId) + '/links'
 }
 
-export function listHighlightLinks(mapId: string) {
-  return readList(linkPath(mapId), isLink)
+export function listHighlightLinks(mapId: string, signal?: AbortSignal) {
+  return readList(linkPath(mapId), isLink, signal)
 }
 
 export async function saveHighlight(bookId: string, data: Omit<Highlight, 'id'>, id?: string) {
@@ -226,8 +226,10 @@ export async function updatePage(id: string, currentPage: number) {
   return book
 }
 
-export async function updateBook(id: string, title: string, author: string, totalPages: number) {
-  const book = await write('/books/' + encodeURIComponent(id), { title, author: author || null, totalPages }, 'PATCH')
+export type BookPatch = Partial<Pick<Book, 'title' | 'author' | 'totalPages'>>
+
+export async function updateBook(id: string, patch: BookPatch) {
+  const book = await write('/books/' + encodeURIComponent(id), patch, 'PATCH')
   if (!isBook(book)) throw new Error('A API retornou um livro inválido.')
   return book
 }

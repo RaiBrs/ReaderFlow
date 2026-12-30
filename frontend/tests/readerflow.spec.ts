@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type BrowserContext, type Page } from '@playwright/test'
 import type { Book } from '../src/api'
 
 const reading: Book = {
@@ -14,14 +14,13 @@ interface ApiOptions {
   books?: Book[]
   authenticated?: boolean
   patchStatus?: number
-  logoutStatus?: number
   patchDelay?: boolean
   highlightPage?: number
   booksAfterLogin?: Book[]
 }
 
 // Cada teste tem sua própria sessão simulada. Requisições não previstas falham.
-async function api(page: Page, options: ApiOptions = {}) {
+async function api(page: Page | BrowserContext, options: ApiOptions = {}) {
   let authenticated = options.authenticated ?? true
   let books = options.books ?? [reading, completed]
   let token = 'before-login'
@@ -50,7 +49,6 @@ async function api(page: Page, options: ApiOptions = {}) {
     }
     if (!authenticated) return route.fulfill({ status: 401 })
     if (path === '/api/auth/logout') {
-      if (options.logoutStatus) return route.fulfill({ status: options.logoutStatus })
       authenticated = false
       return route.fulfill({ status: 204 })
     }
@@ -70,7 +68,7 @@ async function api(page: Page, options: ApiOptions = {}) {
       return route.fulfill({ status: 204 })
     }
     if (target && method === 'PATCH') {
-      const { title, author, totalPages } = request.postDataJSON()
+      const { title, author, totalPages } = { ...target, ...request.postDataJSON() }
       if (options.highlightPage && totalPages < options.highlightPage) {
         return route.fulfill({ status: 409, json: { detail: 'Há um destaque acima do novo total de páginas.' } })
       }
@@ -329,6 +327,27 @@ test('edita os três campos e exibe o progresso retornado pela API', async ({ pa
   await expect(page.getByText('558 páginas restantes')).toBeVisible()
 })
 
+test('edita campos diferentes em duas abas sem sobrescrever a outra alteração', async ({ page, context }) => {
+  const writes = await api(context)
+  const other = await context.newPage()
+  for (const tab of [page, other]) {
+    await tab.goto('/')
+    await tab.getByRole('button', { name: 'Biblioteca', exact: true }).click()
+    await tab.getByRole('button', { name: 'Editar livro ' + reading.title }).click()
+  }
+  await page.getByLabel('Autor').fill('Novo autor')
+  await page.getByRole('button', { name: 'Salvar', exact: true }).click()
+  await expect(page.getByText('Novo autor', { exact: true })).toBeVisible()
+  await other.getByLabel('Título').fill('Novo título')
+  await other.getByRole('button', { name: 'Salvar', exact: true }).click()
+  await expect(other.getByText('Novo autor', { exact: true })).toBeVisible()
+  expect(writes.map(write => write.body)).toEqual([{ author: 'Novo autor' }, { title: 'Novo título' }])
+  await other.getByRole('button', { name: 'Editar livro Novo título' }).click()
+  await other.getByRole('button', { name: 'Salvar', exact: true }).click()
+  await expect(other.getByRole('dialog')).toHaveCount(0)
+  expect(writes).toHaveLength(2)
+})
+
 test('remove autor, conclui pelo total e retoma a leitura pela Biblioteca', async ({ page }) => {
   const writes = await api(page)
   await page.goto('/')
@@ -339,7 +358,7 @@ test('remove autor, conclui pelo total e retoma a leitura pela Biblioteca', asyn
   await page.getByLabel('Total de páginas').fill('342')
   await page.getByRole('button', { name: 'Salvar' }).click()
   await expect(page.getByRole('status')).toHaveText('Livro atualizado.')
-  expect(writes[0].body).toEqual({ title: reading.title, author: null, totalPages: 342 })
+  expect(writes[0].body).toEqual({ author: null, totalPages: 342 })
   await page.getByRole('button', { name: 'Em leitura', exact: true }).click()
   await expect(edit).toHaveCount(0)
   await expect(page.getByRole('heading', { name: reading.title })).toHaveCount(0)
@@ -636,12 +655,21 @@ test('sessão expirada ao salvar volta ao login com aviso', async ({ page }) => 
   await expect(page.getByRole('heading', { name: reading.title })).toHaveCount(0)
 })
 
-test('falha no logout mantém a biblioteca e informa o erro', async ({ page }) => {
-  await api(page, { logoutStatus: 500 })
+test('falha no logout informa o erro na biblioteca, no livro e nos mapas', async ({ page }) => {
+  await api(page)
+  await page.route('**/api/books/book-1/highlights', route => route.fulfill({ json: [] }))
+  await page.route('**/api/highlight-maps', route => route.fulfill({ json: [] }))
+  await page.route('**/api/auth/logout', route => route.fulfill({ status: 500 }), { times: 3 })
   await page.goto('/')
-  await page.getByRole('button', { name: 'Sair', exact: true }).click()
-  await expect(page.getByRole('alert')).toHaveText('Serviço indisponível. Tente novamente em instantes.')
-  await expect(page.getByRole('heading', { name: reading.title })).toBeVisible()
+  const logout = page.getByRole('button', { name: 'Sair', exact: true })
+  for (const screen of ['Biblioteca', reading.title, 'Mapas']) {
+    await page.getByRole('button', { name: screen, exact: true }).click()
+    await logout.click()
+    await expect(page.getByRole('alert')).toContainText('Não foi possível sair.')
+    await expect(logout).toBeEnabled()
+  }
+  await logout.click()
+  await expect(page.getByRole('button', { name: 'Entrar', exact: true })).toBeVisible()
 })
 
 for (const failure of ['network', 'server', 'bad-gateway', 'gateway-timeout', 'internal', 'malformed', 'contract'] as const) {

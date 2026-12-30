@@ -135,6 +135,56 @@ test('encontra o mesmo destaque com e sem acentos no livro e no mapa', async ({ 
   await expect(results).toHaveCount(2)
 })
 
+test('permite escolher um destaque de outro livro quando o principal está vazio', async ({ page }) => {
+  const book = { id: 'main', title: 'Principal', author: null, totalPages: 100,
+    currentPage: 0, progressPercent: 0, remainingPages: 100, status: 'QUERO_LER' }
+  await page.route('**/api/books', route => route.fulfill({ json: [book, { ...book, id: 'other', title: 'Outro' }] }))
+  await page.route('**/api/highlight-maps', route => route.fulfill({
+    json: [{ id: 'map', name: 'Ideias', bookId: book.id }],
+  }))
+  await page.route('**/api/highlight-maps/map/links', route => route.fulfill({ json: [] }))
+  await page.route('**/api/highlights', route => route.fulfill({
+    json: [{ id: 'note', bookId: 'other', bookTitle: 'Outro', page: 10, content: 'Reflexão' }],
+  }))
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Mapas', exact: true }).click()
+  await page.getByRole('button', { name: 'Ideias Principal' }).click()
+  await page.getByRole('button', { name: 'Lista', exact: true }).click()
+  await page.getByRole('searchbox', { name: 'Buscar destaques' }).fill('reflexao')
+  const choice = page.getByRole('button', { name: /^Reflexão/ })
+  await expect(choice).toHaveAttribute('aria-pressed', 'false')
+  await choice.click()
+  await expect(choice).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('region', { name: 'Destaque selecionado' })).toContainText('Reflexão')
+})
+
+test('cancela as duas consultas pendentes ao voltar à galeria de mapas', async ({ page }) => {
+  await page.route('**/api/books', route => route.fulfill({ json: [] }))
+  await page.route('**/api/highlight-maps', route => route.fulfill({ json: [{ id: 'map', name: 'Ideias', bookId: null }] }))
+  const paths = ['/api/highlights', '/api/highlight-maps/map/links']
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  for (const path of paths) {
+    await page.route('**' + path, async route => {
+      await pending
+      await route.fulfill({ json: [] })
+    })
+  }
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Mapas', exact: true }).click()
+  const requests = paths.map(path => page.waitForRequest('**' + path))
+  await page.getByRole('button', { name: 'Ideias Sem livro vinculado' }).click()
+  await Promise.all(requests)
+  const canceled = paths.map(path => page.waitForEvent('requestfailed', request => request.url().endsWith(path)))
+  try {
+    await page.getByRole('button', { name: 'Voltar aos mapas' }).click()
+    await Promise.all(canceled)
+    await expect(page.getByRole('alert')).toHaveCount(0)
+  } finally {
+    release()
+  }
+})
+
 test('registra uma página, conecta ideias entre livros e revisita o mapa', async ({ page }) => {
   const first: Book = {
     id: 'first', title: 'Monte Cristo', author: 'Alexandre Dumas', totalPages: 100,
@@ -206,6 +256,24 @@ test('registra uma página, conecta ideias entre livros e revisita o mapa', asyn
   await page.getByRole('button', { name: 'Destaques de Monte Cristo' }).click()
   await expect(page.getByRole('heading', { name: 'Destaques', exact: true })).toBeVisible()
   const mapButton = page.getByRole('navigation', { name: 'Leituras' }).getByRole('button', { name: 'Mapas' })
+  async function saveWhileNavigationIsBlocked(path: string, action: string) {
+    let release!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    await page.route('**/api/' + path, async route => {
+      await pending
+      await route.fallback()
+    }, { times: 1 })
+    try {
+      await page.getByRole('button', { name: action, exact: true }).click()
+      await expect(page.getByRole('button', { name: 'Biblioteca', exact: true })).toBeDisabled()
+      await expect(page.getByRole('button', { name: 'Em leitura', exact: true })).toBeDisabled()
+      await expect(mapButton).toBeDisabled()
+      await expect(page.getByRole('button', { name: 'Sair', exact: true })).toBeDisabled()
+    } finally {
+      release()
+    }
+    await expect(mapButton).toBeEnabled()
+  }
   await expect(page.getByRole('main').getByRole('button', { name: /mapa/i })).toHaveCount(0)
   const newButton = page.getByRole('button', { name: 'Novo destaque' })
   await expect(newButton).toBeVisible()
@@ -223,12 +291,16 @@ test('registra uma página, conecta ideias entre livros e revisita o mapa', asyn
   await expect(page.getByLabel('Nome do mapa')).toHaveValue('Conexões existentes')
   await page.getByLabel('Nome do mapa').fill(' Fernand e a traição ')
   await page.getByLabel('Livro principal').selectOption(first.id)
+  await page.route('**/api/highlight-maps/other-map', route => route.fulfill({ status: 503 }), { times: 1 })
   await page.getByRole('button', { name: 'Salvar alterações', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('Serviço indisponível')
+  await expect(mapButton).toBeEnabled()
+  await saveWhileNavigationIsBlocked('highlight-maps/other-map', 'Salvar alterações')
   await expect(page.getByRole('list', { name: 'Seus mapas' }).getByRole('button', { name: 'Fernand e a traição Monte Cristo', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Novo mapa' }).click()
   await page.getByLabel('Nome do mapa').fill('Dantès na prisão')
   await page.getByLabel('Livro principal').selectOption(first.id)
-  await page.getByRole('button', { name: 'Criar mapa' }).click()
+  await saveWhileNavigationIsBlocked('highlight-maps', 'Criar mapa')
   await page.getByLabel('Conectar a outro destaque').selectOption('second-note')
   await page.getByRole('button', { name: 'Conectar', exact: true }).click()
   const navigation = page.getByRole('navigation', { name: 'Leituras' })

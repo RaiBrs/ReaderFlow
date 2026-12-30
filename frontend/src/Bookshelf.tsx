@@ -8,6 +8,7 @@ import {
   updateBook,
   updatePage,
   type Book,
+  type BookPatch,
 } from './api'
 import { Brand } from './Brand'
 import { BookHighlights, HighlightMaps } from './Highlights'
@@ -66,7 +67,8 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
   const [editing, setEditing] = useState<Editor | null>(null)
   const selected = editing?.mode === 'details' ? editing.book : null
   const [busy, setBusy] = useState(false)
-  const [linkPending, setLinkPending] = useState(false)
+  const [mapPending, setMapPending] = useState(false)
+  const [logoutError, setLogoutError] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const dialog = useRef<HTMLDialogElement>(null)
@@ -119,9 +121,21 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
         const title = String(data.get('title')).trim()
         const author = String(data.get('author')).trim()
         const totalPages = Number(data.get('totalPages'))
-        saved = editing.mode === 'new'
-          ? await addBook(title, author, totalPages)
-          : await updateBook(editing.book.id, title, author, totalPages)
+        if (editing.mode === 'new') {
+          saved = await addBook(title, author, totalPages)
+        } else {
+          const original = editing.book
+          const patch: BookPatch = {}
+          if (title !== original.title) patch.title = title
+          if (author !== (original.author ?? '').trim()) patch.author = author || null
+          if (totalPages !== original.totalPages) patch.totalPages = totalPages
+          if (Object.keys(patch).length === 0) {
+            setNotice('Nenhuma alteração.')
+            dialog.current?.close()
+            return
+          }
+          saved = await updateBook(original.id, patch)
+        }
       }
       if (editing.mode === 'new') {
         setBooks(current => [saved, ...current])
@@ -144,12 +158,13 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
 
   async function signOut() {
     setBusy(true)
+    setLogoutError('')
     try {
       await logout()
       onExit('')
     } catch (error) {
       if (error instanceof SessionExpired) onExit('')
-      else setError(errorMessage(error))
+      else setLogoutError(errorMessage(error))
     } finally {
       setBusy(false)
     }
@@ -171,18 +186,19 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
         <div className="bar">
           <Brand />
           <nav aria-label="Leituras">
-            <button disabled={linkPending} aria-pressed={!mapView && library} onClick={() => showLibrary(true)}>Biblioteca</button>
-            <button disabled={linkPending} aria-pressed={!mapView && !library} onClick={() => showLibrary(false)}>Em leitura</button>
-            <button disabled={linkPending} aria-pressed={mapView} onClick={() => {
+            <button disabled={mapPending} aria-pressed={!mapView && library} onClick={() => showLibrary(true)}>Biblioteca</button>
+            <button disabled={mapPending} aria-pressed={!mapView && !library} onClick={() => showLibrary(false)}>Em leitura</button>
+            <button disabled={mapPending} aria-pressed={mapView} onClick={() => {
               showLibrary(false)
               setMapView(true)
             }}>Mapas</button>
           </nav>
-          <button className="logout" disabled={busy || linkPending} onClick={signOut}>Sair</button>
+          <button className="logout" disabled={busy || mapPending} onClick={signOut}>Sair</button>
+          {logoutError && <p role="alert">Não foi possível sair. {logoutError}</p>}
         </div>
       </header>
       {mapView ? <HighlightMaps books={books} onExit={onExit} onLibrary={() => showLibrary(true)}
-          linkPending={linkPending} onLinkPendingChange={setLinkPending}
+          busy={mapPending} setBusy={setMapPending}
           openBook={id => { setOpenedId(id); setMapView(false) }} />
         : openedBook ? <BookHighlights key={openedBook.id} book={openedBook} onBack={() => {
             setOpenedId(null)
@@ -200,7 +216,6 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
           {library && <button className="primary" onClick={() => openEditor({ mode: 'new' })}>Adicionar livro</button>}
         </div>
         <div role="status">{notice}</div>
-        {error && !editing && <p role="alert">{error}</p>}
         {visible.length > 0 ? (
             <ul className={library ? 'list books library-grid' : 'list books'} aria-label={library ? 'Livros da biblioteca' : 'Livros em leitura'}>
               {visible.map(book => <li key={book.id}><BookCard book={book} library={library}
