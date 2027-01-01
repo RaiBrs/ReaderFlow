@@ -78,7 +78,9 @@ class BookServiceTests {
     @ValueSource(ints = {-1, 1001})
     void rejectsInvalidProgressWithoutChangingTheBook(int page) {
         book.updateProgress(50);
-        assertThrows(ApiException.class, () -> updateProgress(page));
+        ApiException error = assertThrows(ApiException.class, () -> updateProgress(page));
+        assertEquals(400, error.status().value());
+        assertEquals("currentPage deve estar entre 0 e 1000.", error.getMessage());
         assertEquals(50, book.currentPage());
     }
 
@@ -102,8 +104,10 @@ class BookServiceTests {
     @Test
     void rejectsReductionBelowCurrentPageBeforeChangingAnyField() {
         book.updateProgress(800);
-        assertThrows(ApiException.class,
+        ApiException error = assertThrows(ApiException.class,
                 () -> service.update(owner, bookId, patch("Outro", true, null, 799)));
+        assertEquals(409, error.status().value());
+        verifyNoInteractions(highlights);
         assertEquals("Livro", book.title());
         assertEquals("Autor", book.author());
         assertEquals(1000, book.totalPages());

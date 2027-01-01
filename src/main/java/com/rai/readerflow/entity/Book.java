@@ -30,12 +30,21 @@ public class Book {
     }
 
     public void update(String title, String author, int totalPages) {
+        if (totalPages <= 0) {
+            throw new IllegalArgumentException("totalPages deve ser positivo.");
+        }
+        if (totalPages < currentPage) {
+            throw new IllegalArgumentException("O total de páginas ficaria abaixo da página atual.");
+        }
         this.title = title;
         this.author = author;
         this.totalPages = totalPages;
     }
 
     public void updateProgress(int currentPage) {
+        if (currentPage < 0 || currentPage > totalPages) {
+            throw new IllegalArgumentException("currentPage deve estar entre 0 e " + totalPages + ".");
+        }
         this.currentPage = currentPage;
     }
 

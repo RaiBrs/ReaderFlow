@@ -95,11 +95,11 @@ public class BookService {
         if (expectedPage != null && book.currentPage() != expectedPage) {
             throw new EditConflict(response(book));
         }
-        if (page < 0 || page > book.totalPages()) {
-            throw ApiException.invalid("currentPage deve estar entre 0 e " + book.totalPages() + ".");
+        try {
+            book.updateProgress(page);
+        } catch (IllegalArgumentException invalidProgress) {
+            throw ApiException.invalid(invalidProgress.getMessage());
         }
-
-        book.updateProgress(page);
         return response(book);
     }
 
