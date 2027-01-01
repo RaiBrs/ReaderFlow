@@ -1,38 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   changeLink, deleteHighlight, errorMessage, listHighlightEntries, listHighlightLinks, listHighlightMaps, saveHighlightMap,
-  deleteHighlightMap, listHighlights, saveHighlight, SessionExpired,
+  deleteHighlightMap, HighlightEditConflict, listHighlights, saveHighlight, SessionExpired, updateHighlight,
   type Book, type Highlight, type HighlightEntry, type HighlightLink, type HighlightMap,
 } from './api'
+import { BookProgress } from './BookProgress'
+import { LoadStatus, useLoad } from './useLoad'
 
 type Exit = (notice: string) => void
-
-function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, onExit: Exit) {
-  const [data, setData] = useState<T | null>(null)
-  const [error, setError] = useState('')
-  const [attempt, setAttempt] = useState(0)
-  useEffect(() => {
-    const controller = new AbortController()
-    load(controller.signal).then(result => {
-      if (!controller.signal.aborted) setData(result)
-    }).catch(problem => {
-      if (controller.signal.aborted) return
-      controller.abort()
-      if (problem instanceof SessionExpired) onExit(problem.message)
-      else setError(errorMessage(problem))
-    })
-    return () => controller.abort()
-  }, [load, onExit, attempt])
-  return {
-    data, setData, error,
-    retry: () => { setError(''); setAttempt(current => current + 1) },
-  }
-}
-
-function LoadStatus({ error, retry }: { error: string, retry: () => void }) {
-  if (!error) return <p role="status">Carregando destaques…</p>
-  return <><p role="alert">{error}</p><button className="outline" onClick={retry}>Tentar novamente</button></>
-}
 
 function pageLabel(item: Highlight) {
   return item.page === null ? 'Sem página' : 'Pág. ' + item.page
@@ -72,6 +47,7 @@ export function BookHighlights({ book, onBack, onExit, onProgress, notice: progr
   const [load] = useState(() => (signal: AbortSignal) => listHighlights(book.id, signal))
   const { data, setData, error: loadError, retry } = useLoad(load, onExit)
   const [editor, setEditor] = useState<HighlightEditor | null>(null)
+  const [conflict, setConflict] = useState<Highlight | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -89,6 +65,7 @@ export function BookHighlights({ book, onBack, onExit, onProgress, notice: progr
   }, [editor])
 
   function open(next: HighlightEditor) {
+    setConflict(null)
     setError('')
     setNotice('')
     setEditor(next)
@@ -112,14 +89,23 @@ export function BookHighlights({ book, onBack, onExit, onProgress, notice: progr
         setData(current => current?.filter(item => item.id !== editor.item.id) ?? [])
         setNotice('Destaque excluído.')
       } else {
-        const saved = await saveHighlight(book.id, { page, content }, editor.mode === 'edit' ? editor.item.id : undefined)
+        const saved = editor.mode === 'edit'
+          ? await updateHighlight(book.id, editor.item, { page, content }, conflict ?? editor.item)
+          : await saveHighlight(book.id, { page, content })
         setData(current => [...(current ?? []).filter(item => item.id !== saved.id), saved])
         setNotice('Destaque salvo.')
       }
       dialog.current?.close()
     } catch (problem) {
       if (problem instanceof SessionExpired) onExit(problem.message)
-      else setError(errorMessage(problem))
+      else {
+        if (problem instanceof HighlightEditConflict) {
+          const latest = problem.current
+          setConflict(latest)
+          setData(items => items?.map(item => item.id === latest.id ? latest : item) ?? [])
+        }
+        setError(errorMessage(problem))
+      }
     } finally {
       setBusy(false)
     }
@@ -131,20 +117,17 @@ export function BookHighlights({ book, onBack, onExit, onProgress, notice: progr
       <button className="back-link" autoFocus onClick={onBack}>← Voltar</button>
       <h1>{book.title}</h1>
       {book.author && <p>{book.author}</p>}
-      <div className="progress">
-        <div className="page"><span>Página {book.currentPage} de {book.totalPages}</span><strong>{book.progressPercent}%</strong></div>
-        <progress aria-label="Progresso do livro" max={book.totalPages} value={book.currentPage} />
-        <p>{book.remainingPages} páginas restantes</p>
+      <BookProgress book={book}>
         <div><button className="outline" onClick={onProgress}>Atualizar página</button></div>
         {progressNotice && <p role="status">{progressNotice}</p>}
-      </div>
+      </BookProgress>
       <section aria-labelledby="book-highlights-title">
         <div className="highlights-heading">
           <h2 id="book-highlights-title">Destaques</h2>
           {data && <button className="primary" onClick={() => open({ mode: 'new' })}>+ Novo destaque</button>}
         </div>
         <p role="status">{notice}</p>
-        {!data && <LoadStatus error={loadError} retry={retry} />}
+        {!data && <LoadStatus error={loadError} retry={retry} loading="Carregando destaques…" />}
         {data?.length === 0 && <div className="empty"><p>Marque uma página ou guarde uma ideia deste livro.</p></div>}
         {!!data?.length && <label className="book-highlight-search">
           Buscar neste livro
@@ -177,10 +160,14 @@ export function BookHighlights({ book, onBack, onExit, onProgress, notice: progr
             <p>Preencha a página, o texto ou ambos.</p>
           </>}
           {error && <p role="alert">{error}</p>}
+          {conflict && <div>
+            <p>Salvo na outra aba · {pageLabel(conflict)}</p>
+            <p className="highlight-text">{conflict.content ?? 'Sem anotação'}</p>
+          </div>}
           <div className="actions">
             <button type="button" disabled={busy} onClick={() => dialog.current?.close()}>Cancelar</button>
             <button className={editor.mode === 'delete' ? 'primary delete' : 'primary'} disabled={busy}>
-              {busy ? 'Aguarde…' : editor.mode === 'delete' ? 'Excluir destaque' : 'Salvar destaque'}
+              {busy ? 'Aguarde…' : editor.mode === 'delete' ? 'Excluir destaque' : conflict ? 'Salvar minha edição' : 'Salvar destaque'}
             </button>
           </div>
         </form>
@@ -196,6 +183,12 @@ type MapNavigation = {
   setBusy: (pending: boolean) => void
 }
 
+const mapNameOrder = new Intl.Collator('pt-BR')
+
+function compareMaps(a: HighlightMap, b: HighlightMap) {
+  return mapNameOrder.compare(a.name, b.name) || a.id.localeCompare(b.id)
+}
+
 export function HighlightMaps({ onExit, openBook, books, onLibrary, busy, setBusy }: MapNavigation & {
   books: Book[]
   onLibrary: () => void
@@ -209,7 +202,8 @@ export function HighlightMaps({ onExit, openBook, books, onLibrary, busy, setBus
   const [error, setError] = useState('')
 
   const renaming = editor !== null && editor !== 'new' ? editor : null
-  const visibleMaps = maps?.filter(map => map.id !== renaming?.id) ?? []
+  const visibleMaps = useMemo(() =>
+    maps?.filter(map => map.id !== renaming?.id).sort(compareMaps) ?? [], [maps, renaming?.id])
   const bookTitles = useMemo(() => new Map(books.map(book => [book.id, book.title])), [books])
 
   async function remove() {
@@ -239,8 +233,7 @@ export function HighlightMaps({ onExit, openBook, books, onLibrary, busy, setBus
     setError('')
     try {
       const map = await saveHighlightMap(name, String(fields.get('bookId')), renaming?.id)
-      setData(current => [...(current ?? []).filter(item => item.id !== map.id), map]
-        .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR')))
+      setData(current => [...(current ?? []).filter(item => item.id !== map.id), map])
       setEditor(null)
       if (renaming) heading.current?.focus()
       else setSelected(map)
@@ -264,7 +257,7 @@ export function HighlightMaps({ onExit, openBook, books, onLibrary, busy, setBus
       <h1 ref={heading} tabIndex={-1}>Mapas de conexões</h1>
       {maps && books.length > 0 && !editor && <button className="primary" onClick={() => setEditor('new')}>+ Novo mapa</button>}
     </div>
-    {!maps && <LoadStatus error={loadError} retry={retry} />}
+      {!maps && <LoadStatus error={loadError} retry={retry} loading="Carregando destaques…" />}
     {editor && <form className="map-create" key={renaming?.id ?? 'new'} onSubmit={save}>
       <label>Nome do mapa<input name="name" required maxLength={100} defaultValue={renaming?.name} autoFocus /></label>
       <label>Livro principal
@@ -408,7 +401,7 @@ function HighlightLibrary({
           <button aria-pressed={mode === 'map'} onClick={() => setMode('map')}>Mapa</button>
         </nav>
       </div>
-      {!data && <LoadStatus error={loadError} retry={retry} />}
+      {!data && <LoadStatus error={loadError} retry={retry} loading="Carregando destaques…" />}
       {data && !focused && !showList && <div className="empty">
         <p>{data.entries.length ? 'Escolha um destaque na Lista ou salve um no livro principal.' : 'Salve um destaque no livro para começar.'}</p>
         {map.bookId && <button className="outline" onClick={() => openBook(map.bookId!)}>Abrir livro</button>}

@@ -26,6 +26,12 @@ export interface Highlight {
   content: string | null
 }
 
+export class HighlightEditConflict extends Error {
+  constructor(message: string, readonly current: Highlight) {
+    super(message)
+  }
+}
+
 export interface HighlightEntry extends Highlight {
   bookId: string
   bookTitle: string
@@ -101,9 +107,29 @@ export function listHighlightLinks(mapId: string, signal?: AbortSignal) {
   return readList(linkPath(mapId), isLink, signal)
 }
 
-export async function saveHighlight(bookId: string, data: Omit<Highlight, 'id'>, id?: string) {
-  const path = highlightPath(bookId) + (id ? '/' + encodeURIComponent(id) : '')
-  const result = await write(path, data, id ? 'PATCH' : 'POST')
+type HighlightFields = Omit<Highlight, 'id'>
+
+export async function saveHighlight(bookId: string, data: HighlightFields) {
+  const result = await write(highlightPath(bookId), data)
+  if (!isHighlight(result)) throw new Error('A API retornou um destaque inválido.')
+  return result
+}
+
+export async function updateHighlight(bookId: string, original: Highlight, data: HighlightFields, current = original) {
+  // O formulário mantém o rascunho original. Após um conflito, a confirmação usa a versão exibida.
+  const changes: Partial<HighlightFields> = {}
+  const expected: Partial<HighlightFields> = {}
+  if (data.page !== original.page) {
+    changes.page = data.page
+    expected.page = current.page
+  }
+  if (data.content !== (original.content?.trim() || null)) {
+    changes.content = data.content
+    expected.content = current.content
+  }
+  if (Object.keys(changes).length === 0) return current
+  const path = highlightPath(bookId) + '/' + encodeURIComponent(original.id)
+  const result = await write(path, { ...changes, expected }, 'PATCH')
   if (!isHighlight(result)) throw new Error('A API retornou um destaque inválido.')
   return result
 }
@@ -170,6 +196,10 @@ async function request(path: string, options: RequestInit = {}): Promise<unknown
         const message = typeof data.detail === 'string' ? data.detail : 'O livro foi alterado.'
         throw new BookEditConflict(message, data.current)
       }
+      if (response.status === 409 && isObject(data) && isHighlight(data.current)) {
+        const message = typeof data.detail === 'string' ? data.detail : 'O destaque foi alterado.'
+        throw new HighlightEditConflict(message, data.current)
+      }
       if (isObject(data) && typeof data.detail === 'string') throw new Error(data.detail)
       throw new Error('Não foi possível concluir a operação. Verifique os dados.')
     }
@@ -178,6 +208,17 @@ async function request(path: string, options: RequestInit = {}): Promise<unknown
     // O prazo inclui a leitura do JSON, não apenas o recebimento dos cabeçalhos.
     clearTimeout(timer)
   }
+}
+
+export async function getSignupTerms(signal: AbortSignal) {
+  const document = await request('/auth/terms', { signal })
+  if (!isObject(document)
+    || typeof document.version !== 'string' || !document.version.trim()
+    || typeof document.terms !== 'string' || !document.terms.trim()
+    || typeof document.privacy !== 'string' || !document.privacy.trim()) {
+    throw new Error('Não foi possível ler os termos de uso.')
+  }
+  return { version: document.version, terms: document.terms, privacy: document.privacy }
 }
 
 export async function getCsrf() {
@@ -224,28 +265,32 @@ export async function deleteBook(id: string) {
   await writeNoContent('/books/' + encodeURIComponent(id), 'DELETE')
 }
 
-export async function addBook(title: string, author: string, totalPages: number) {
-  const book = await write('/books', { title, author: author || null, totalPages })
+async function writeBook(path: string, body?: object, method: 'POST' | 'PATCH' = 'POST') {
+  const book = await write(path, body, method)
   if (!isBook(book)) throw new Error('A API retornou um livro inválido.')
   return book
 }
 
-export async function updatePage(original: Book, currentPage: number) {
-  const book = await write('/books/' + encodeURIComponent(original.id) + '/progress', {
+export function addBook(title: string, author: string, totalPages: number) {
+  return writeBook('/books', { title, author: author || null, totalPages })
+}
+
+export function startReading(id: string) {
+  return writeBook('/books/' + encodeURIComponent(id) + '/start')
+}
+
+export function updatePage(original: Book, currentPage: number) {
+  return writeBook('/books/' + encodeURIComponent(original.id) + '/progress', {
     currentPage, expected: { currentPage: original.currentPage },
   }, 'PATCH')
-  if (!isBook(book)) throw new Error('A API retornou um livro inválido.')
-  return book
 }
 
 export type BookPatch = Partial<Pick<Book, 'title' | 'author' | 'totalPages'>>
 
-export async function updateBook(original: Book, patch: BookPatch) {
+export function updateBook(original: Book, patch: BookPatch) {
   const expected: BookPatch = {}
   if (patch.title !== undefined) expected.title = original.title
   if (patch.author !== undefined) expected.author = original.author
   if (patch.totalPages !== undefined) expected.totalPages = original.totalPages
-  const book = await write('/books/' + encodeURIComponent(original.id), { ...patch, expected }, 'PATCH')
-  if (!isBook(book)) throw new Error('A API retornou um livro inválido.')
-  return book
+  return writeBook('/books/' + encodeURIComponent(original.id), { ...patch, expected }, 'PATCH')
 }

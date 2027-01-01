@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { errorMessage, getCsrf } from './api'
+import { errorMessage, getCsrf, getSignupTerms } from './api'
 import { Brand } from './Brand'
+import { LoadStatus, useLoad } from './useLoad'
 import './welcome.css'
 
 const googleLogin = '/api/oauth2/authorization/google'
-const termsVersion = '1'
 
 function GoogleIcon() {
   return <img src="/google-g.png" width="20" height="20" alt="" />
 }
 
 function SignUp({ onBack }: { onBack: () => void }) {
+  const { data: document, error: loadError, retry } = useLoad(getSignupTerms)
   const [accepted, setAccepted] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
@@ -18,7 +19,7 @@ function SignUp({ onBack }: { onBack: () => void }) {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!accepted || submitting) return
+    if (!document || !accepted || submitting) return
     const form = event.currentTarget
     setSubmitting(true)
     setError('')
@@ -48,27 +49,29 @@ function SignUp({ onBack }: { onBack: () => void }) {
       <Brand />
       <h1>Criar conta</h1>
       <p>Use seu Gmail para criar uma biblioteca privada.</p>
-      <form action={googleLogin} method="post" onSubmit={submit}>
-        <input type="hidden" name="termsVersion" value={termsVersion} />
-        <input type="hidden" ref={csrfField} />
-        <details>
-          <summary>Termos de uso</summary>
-          <p>Use sua conta para organizar suas leituras. Você é responsável pelo conteúdo que decide guardar.</p>
-        </details>
-        <details>
-          <summary>Aviso de coleta e política de privacidade</summary>
-          <p>O ReaderFlow recebe do Google seu e-mail e um identificador de conta. Seus livros, páginas, destaques e mapas ficam associados à sua biblioteca privada.</p>
-        </details>
-        <label className="consent">
-          <input type="checkbox" name="accepted" value="true" required checked={accepted}
-            onChange={event => setAccepted(event.target.checked)} />
-          <span>Concordo com os termos de uso e declaro que li o aviso de coleta e a política de privacidade.</span>
-        </label>
-        {error && <p role="alert">{error}</p>}
-        <button className="google-login" disabled={!accepted || submitting}>
-          <GoogleIcon />{submitting ? 'Aguarde…' : 'Criar conta com Google'}
-        </button>
-      </form>
+      {!document ? <LoadStatus error={loadError} retry={retry} loading="Carregando termos de uso…" /> : (
+        <form action={googleLogin} method="post" onSubmit={submit}>
+          <input type="hidden" name="termsVersion" value={document.version} />
+          <input type="hidden" ref={csrfField} />
+          <details>
+            <summary>Termos de uso</summary>
+            <p>{document.terms}</p>
+          </details>
+          <details>
+            <summary>Aviso de coleta e política de privacidade</summary>
+            <p>{document.privacy}</p>
+          </details>
+          <label className="consent">
+            <input type="checkbox" name="accepted" value="true" required checked={accepted}
+              onChange={event => setAccepted(event.target.checked)} />
+            <span>Concordo com os termos de uso e declaro que li o aviso de coleta e a política de privacidade.</span>
+          </label>
+          {error && <p role="alert">{error}</p>}
+          <button className="google-login" disabled={!accepted || submitting}>
+            <GoogleIcon />{submitting ? 'Aguarde…' : 'Criar conta com Google'}
+          </button>
+        </form>
+      )}
     </main>
   )
 }

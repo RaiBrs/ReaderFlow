@@ -1,6 +1,69 @@
 import { expect, test } from '@playwright/test'
 import type { Book, Highlight, HighlightLink } from '../src/api'
 
+test('duas abas preservam campos independentes e pedem confirmação para o mesmo texto', async ({ page, context }) => {
+  const book: Book = {
+    id: 'book', title: 'Memórias', author: null, totalPages: 100,
+    currentPage: 10, remainingPages: 90, progressPercent: 10, status: 'LENDO',
+  }
+  let note: Highlight = { id: 'note', page: 10, content: 'Original' }
+  const endpoint = '/api/books/book/highlights'
+  const patches: unknown[] = []
+  await context.route('**/api/**', async route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === '/api/books') return route.fulfill({ json: [book] })
+    if (path === '/api/auth/csrf') return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'reader' } })
+    if (path === endpoint) return route.fulfill({ json: [note] })
+    if (path !== endpoint + '/note' || request.method() !== 'PATCH') throw new Error('Requisição inesperada')
+    const { expected, ...changes } = request.postDataJSON()
+    patches.push(request.postDataJSON())
+    if (Object.entries(expected).some(([key, value]) => note[key as keyof Highlight] !== value)) {
+      return route.fulfill({ status: 409, json: { detail: 'O destaque foi alterado.', current: note } })
+    }
+    note = { ...note, ...changes }
+    return route.fulfill({ json: note })
+  })
+
+  const other = await context.newPage()
+  const edit = (tab: typeof page) => tab.getByRole('button', { name: /Editar destaque/ }).click()
+  const save = (tab: typeof page) => tab.getByRole('button', { name: 'Salvar destaque' }).click()
+  for (const tab of [page, other]) {
+    await tab.goto('/')
+    await tab.getByRole('button', { name: 'Destaques de Memórias' }).click()
+    await edit(tab)
+  }
+  await page.getByLabel('Anotação ou citação').fill('Novo texto')
+  await save(page)
+  await expect(page.getByText('Novo texto')).toBeVisible()
+  await other.getByLabel('Página (1 a 100)').fill('11')
+  await save(other)
+  await expect(other.getByText('Novo texto')).toBeVisible()
+  expect(patches).toEqual([
+    { content: 'Novo texto', expected: { content: 'Original' } },
+    { page: 11, expected: { page: 10 } },
+  ])
+
+  await edit(page)
+  await edit(other)
+  await page.getByLabel('Anotação ou citação').fill('Texto salvo')
+  await save(page)
+  await expect(page.getByText('Texto salvo')).toBeVisible()
+  await other.getByLabel('Anotação ou citação').fill('Rascunho')
+  await save(other)
+  await expect(other.getByRole('alert')).toContainText('O destaque foi alterado.')
+  await expect(other.getByRole('dialog')).toContainText('Texto salvo')
+  await expect(other.getByLabel('Anotação ou citação')).toHaveValue('Rascunho')
+  await other.getByRole('button', { name: 'Salvar minha edição' }).click()
+  await expect(other.getByText('Rascunho')).toBeVisible()
+  expect(patches[4]).toEqual({ content: 'Rascunho', expected: { content: 'Texto salvo' } })
+  await edit(other)
+  await other.getByLabel('Página (1 a 100)').fill('')
+  await save(other)
+  await expect(other.getByText('Sem página')).toBeVisible()
+  expect(patches[5]).toEqual({ page: null, expected: { page: 11 } })
+})
+
 test('salva, edita e reencontra texto e página nos detalhes do livro', async ({ page }) => {
   const book: Book = {
     id: 'physical', title: 'O Conde de Monte Cristo', author: 'Alexandre Dumas', totalPages: 200,
@@ -31,7 +94,9 @@ test('salva, edita e reencontra texto e página nos detalhes do livro', async ({
       return route.fulfill({ status: 201, json: note })
     }
     if (path === endpoint + '/b-saved' && method === 'PATCH') {
-      expect(request.postDataJSON()).toEqual({ page: 42, content: 'Solidão e memória' })
+      expect(request.postDataJSON()).toEqual({
+        content: 'Solidão e memória', expected: { content: 'Uma ideia sobre solidão' },
+      })
       const updated = { id: 'b-saved', page: 42, content: 'Solidão e memória' }
       notes[0] = updated
       return route.fulfill({ json: updated })
@@ -345,6 +410,35 @@ test('registra uma página, conecta ideias entre livros e revisita o mapa', asyn
   await expect(page.getByText('Conexão removida.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Desconectar' })).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test('ordena mapas em português com desempate por ID após salvar e recarregar', async ({ page }) => {
+  const book = { id: 'book', title: 'Livro', author: null, totalPages: 10,
+    currentPage: 0, remainingPages: 10, progressPercent: 0, status: 'QUERO_LER' }
+  const maps = [
+    { id: 'z', name: 'Zebra', bookId: book.id },
+    { id: 'b', name: 'Árvore', bookId: 'other' },
+    { id: 'a', name: 'Árvore', bookId: book.id },
+  ]
+  await page.route('**/api/books', route => route.fulfill({ json: [book, { ...book, id: 'other', title: 'Outro' }] }))
+  await page.route('**/api/auth/csrf', route => route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'reader' } }))
+  await page.route('**/api/highlight-maps', route => route.fulfill({ json: maps }))
+  await page.route('**/api/highlight-maps/z', route => {
+    maps[0].name = route.request().postDataJSON().name
+    return route.fulfill({ json: maps[0] })
+  })
+  const cards = page.getByRole('list', { name: 'Seus mapas' }).getByRole('listitem')
+  const openMaps = () => page.getByRole('button', { name: 'Mapas', exact: true }).click()
+  await page.goto('/')
+  await openMaps()
+  await expect(cards).toHaveText([/Árvore\s*Livro/, /Árvore\s*Outro/, /Zebra/])
+  await page.getByRole('button', { name: 'Editar mapa Zebra' }).click()
+  await page.getByLabel('Nome do mapa').fill('Zoologia')
+  await page.getByRole('button', { name: 'Salvar alterações' }).click()
+  await expect(cards).toHaveText([/Árvore\s*Livro/, /Árvore\s*Outro/, /Zoologia/])
+  await page.reload()
+  await openMaps()
+  await expect(cards).toHaveText([/Árvore\s*Livro/, /Árvore\s*Outro/, /Zoologia/])
 })
 
 test('organiza quatro mapas em linhas sem rolagem horizontal', async ({ page }) => {

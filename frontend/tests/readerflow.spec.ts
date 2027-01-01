@@ -30,6 +30,9 @@ async function api(page: Page | BrowserContext, options: ApiOptions = {}) {
     const request = route.request()
     const path = new URL(request.url()).pathname
     const method = request.method()
+    if (path === '/api/auth/terms') {
+      return route.fulfill({ json: { version: '2', terms: 'Termos de teste', privacy: 'Aviso de teste' } })
+    }
     if (path === '/api/auth/csrf') {
       return route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', parameterName: '_csrf', token } })
     }
@@ -62,16 +65,34 @@ async function api(page: Page | BrowserContext, options: ApiOptions = {}) {
       books = [...books, created]
       return route.fulfill({ status: 201, json: created })
     }
-    const target = books.find(book => path === '/api/books/' + book.id || path === '/api/books/' + book.id + '/progress')
+    const target = books.find(book => {
+      const base = '/api/books/' + book.id
+      return path === base || path === base + '/progress' || path === base + '/start'
+    })
     if (target && method === 'DELETE') {
       books = books.filter(book => book.id !== target.id)
       return route.fulfill({ status: 204 })
     }
-    if (target && method === 'PATCH') {
-      const { expected, ...changes } = request.postDataJSON()
+    const starting = method === 'POST' && path.endsWith('/start')
+    if (target && (method === 'PATCH' || starting)) {
+      if (starting && target.currentPage === 0 && target.totalPages === 1) {
+        return route.fulfill({ status: 409, json: { detail: 'O livro tem uma página.', current: target } })
+      }
+      const { expected, ...changes } = starting
+        ? { currentPage: 1, expected: { currentPage: 0 } }
+        : request.postDataJSON()
       const fields = Object.keys(changes) as (keyof Book)[]
-      if (!expected || fields.some(field => !(field in expected))) return route.fulfill({ status: 400 })
-      if (fields.some(field => expected[field] !== target[field])) {
+      if (!fields.length || (expected !== undefined && (
+        !expected || typeof expected !== 'object' || Array.isArray(expected)
+        || Object.keys(expected).length !== fields.length || fields.some(field => !(field in expected))
+      ))) return route.fulfill({ status: 400 })
+      if (expected && fields.some(field => {
+        const value = expected[field]
+        if (field === 'author') return value !== null && typeof value !== 'string'
+        if (field === 'title') return typeof value !== 'string'
+        return !Number.isInteger(value)
+      })) return route.fulfill({ status: 400 })
+      if (expected && fields.some(field => expected[field] !== target[field])) {
         return route.fulfill({ status: 409, json: { detail: 'O livro foi alterado.', current: target } })
       }
       if (path.endsWith('/progress')) {
@@ -97,6 +118,29 @@ async function api(page: Page | BrowserContext, options: ApiOptions = {}) {
   })
   return writes
 }
+
+test('simulação aceita PATCH antigo e distingue expected inválido de conflito', async ({ page }) => {
+  await api(page)
+  await page.goto('/')
+  const statuses = await page.evaluate(async () => {
+    const patch = async (body: object) => {
+      const response = await fetch('/api/books/book-1', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': 'before-login' },
+        body: JSON.stringify(body),
+      })
+      return response.status
+    }
+    return [
+      await patch({ title: 'Edição antiga' }),
+      await patch({ title: 'Edição nova', expected: {} }),
+      await patch({ title: 'Edição nova', expected: { title: null } }),
+      await patch({ title: 'Edição nova', expected: { title: 'Original' } }),
+      await patch({ title: 'Edição nova', expected: { title: 'Edição antiga' } }),
+    ]
+  })
+  expect(statuses).toEqual([200, 400, 400, 409, 200])
+})
 
 test('aguarda a inicialização e abre o login automaticamente quando o servidor responde', async ({ page }) => {
   await page.clock.install()
@@ -301,6 +345,28 @@ test('alinha cartões vizinhos quando só um título ocupa mais linhas', async (
   expect(first.lines).toEqual(second.lines)
 })
 
+for (const remaining of [0, 1, 2]) {
+  test('cartão e destaques exibem o mesmo progresso com ' + remaining + ' páginas restantes', async ({ page }) => {
+    const book: Book = {
+      ...reading, currentPage: 1000 - remaining, remainingPages: remaining,
+      progressPercent: remaining ? 99 : 100, status: remaining ? 'LENDO' : 'CONCLUIDO',
+    }
+    await api(page, { books: [book] })
+    await page.route('**/api/books/book-1/highlights', route => route.fulfill({ json: [] }))
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
+    const progress = page.getByRole('progressbar', { name: 'Leitura de ' + book.title })
+    const label = remaining === 1 ? '1 página restante' : remaining + ' páginas restantes'
+    for (const screen of ['Biblioteca', 'Destaques']) {
+      if (screen === 'Destaques') await page.getByRole('button', { name: book.title, exact: true }).click()
+      await expect(progress).toHaveAttribute('value', String(book.currentPage))
+      await expect(progress).toHaveAttribute('max', '1000')
+      await expect(page.getByText(label, { exact: true })).toBeVisible()
+      await expect(page.getByText(/Página .* de 1\.000/)).toBeVisible()
+    }
+  })
+}
+
 test('edita os três campos e exibe o progresso retornado pela API', async ({ page }) => {
   const writes = await api(page)
   await page.goto('/')
@@ -326,14 +392,23 @@ test('edita os três campos e exibe o progresso retornado pela API', async ({ pa
   await expect(page.getByText('558 páginas restantes')).toBeVisible()
 })
 
-test('edita campos diferentes em duas abas sem sobrescrever a outra alteração', async ({ page, context }) => {
-  const writes = await api(context)
-  const other = await context.newPage()
+async function openTwoTabs(page: Page, open: (tab: Page) => Promise<void>) {
+  const other = await page.context().newPage()
   for (const tab of [page, other]) {
     await tab.goto('/')
-    await tab.getByRole('button', { name: 'Biblioteca', exact: true }).click()
-    await tab.getByRole('button', { name: 'Editar livro ' + reading.title }).click()
+    await open(tab)
   }
+  return other
+}
+
+async function openBookEditor(tab: Page) {
+  await tab.getByRole('button', { name: 'Biblioteca', exact: true }).click()
+  await tab.getByRole('button', { name: 'Editar livro ' + reading.title }).click()
+}
+
+test('edita campos diferentes em duas abas sem sobrescrever a outra alteração', async ({ page, context }) => {
+  const writes = await api(context)
+  const other = await openTwoTabs(page, openBookEditor)
   await page.getByLabel('Autor').fill('Novo autor')
   await page.getByRole('button', { name: 'Salvar', exact: true }).click()
   await expect(page.getByText('Novo autor', { exact: true })).toBeVisible()
@@ -352,12 +427,7 @@ test('edita campos diferentes em duas abas sem sobrescrever a outra alteração'
 
 test('mantém o rascunho e exige nova confirmação a cada conflito de título', async ({ page, context }) => {
   const writes = await api(context)
-  const other = await context.newPage()
-  for (const tab of [page, other]) {
-    await tab.goto('/')
-    await tab.getByRole('button', { name: 'Biblioteca', exact: true }).click()
-    await tab.getByRole('button', { name: 'Editar livro ' + reading.title }).click()
-  }
+  const other = await openTwoTabs(page, openBookEditor)
   await page.getByLabel('Título').fill('Primeira edição')
   await page.getByRole('button', { name: 'Salvar', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Primeira edição' })).toBeVisible()
@@ -386,11 +456,8 @@ test('mantém o rascunho e exige nova confirmação a cada conflito de título',
 
 test('cancelar o conflito de progresso mantém a página salva pela outra aba', async ({ page, context }) => {
   const writes = await api(context)
-  const other = await context.newPage()
-  for (const tab of [page, other]) {
-    await tab.goto('/')
-    await tab.getByRole('button', { name: 'Atualizar página de ' + reading.title }).click()
-  }
+  const other = await openTwoTabs(page, tab =>
+    tab.getByRole('button', { name: 'Atualizar página de ' + reading.title }).click())
   await page.getByLabel('Página atual').fill('500')
   await page.getByRole('button', { name: 'Salvar', exact: true }).click()
   await expect(page.getByText('Página 500 de 1.000')).toBeVisible()
@@ -575,8 +642,7 @@ test('inicia uma nova leitura pela Biblioteca e preserva os livros em andamento'
   await expect(list.getByRole('heading')).toHaveText(['Crime e Castigo', reading.title])
   await expect(list.getByText('Página 1 de 600')).toBeVisible()
   expect(writes[1]).toMatchObject({
-    method: 'PATCH', path: '/api/books/created-book/progress',
-    body: { currentPage: 1, expected: { currentPage: 0 } },
+    method: 'POST', path: '/api/books/created-book/start', body: null,
   })
   await page.reload()
   await expect(list.getByText('Página 1 de 600')).toBeVisible()
@@ -589,11 +655,7 @@ test('inicia uma nova leitura pela Biblioteca e preserva os livros em andamento'
 test('nova leitura preserva o progresso iniciado em outra aba', async ({ page, context }) => {
   const book: Book = { ...reading, currentPage: 0, remainingPages: 1000, progressPercent: 0, status: 'QUERO_LER' }
   const writes = await api(context, { books: [book] })
-  const other = await context.newPage()
-  for (const tab of [page, other]) {
-    await tab.goto('/')
-    await tab.getByRole('button', { name: 'Nova leitura' }).click()
-  }
+  const other = await openTwoTabs(page, tab => tab.getByRole('button', { name: 'Nova leitura' }).click())
   await page.getByRole('button', { name: /O Conde de Monte Cristo/ }).click()
   await expect(page.getByText('Página 1 de 1.000')).toBeVisible()
   await page.getByRole('button', { name: /Atualizar página de/ }).click()
@@ -653,6 +715,9 @@ test('primeiro acesso com Google abre a biblioteca e o logout usa o CSRF da sess
   const signup = page.getByRole('button', { name: 'Criar conta com Google' })
   await expect(signup).toBeDisabled()
   await page.getByText('Termos de uso', { exact: true }).click()
+  await expect(page.getByText('Termos de teste')).toBeVisible()
+  await page.getByText('Aviso de coleta e política de privacidade').click()
+  await expect(page.getByText('Aviso de teste')).toBeVisible()
   await page.getByRole('checkbox').check()
   await expect(signup).toBeEnabled()
   await page.getByRole('checkbox').uncheck()
@@ -664,7 +729,7 @@ test('primeiro acesso com Google abre a biblioteca e o logout usa o CSRF da sess
   await expect(page.getByRole('button', { name: 'Entrar', exact: true })).toBeVisible()
   expect(writes[0]).toMatchObject({
     method: 'POST', path: '/api/oauth2/authorization/google', csrf: 'before-login',
-    body: { accepted: 'true', termsVersion: '1' },
+    body: { accepted: 'true', termsVersion: '2' },
   })
   expect(writes[1]).toMatchObject({ path: '/api/auth/logout', csrf: 'after-login' })
 })
@@ -678,6 +743,21 @@ test('primeiro acesso pelo botão Entrar orienta a aceitar os termos', async ({ 
   await page.getByRole('link', { name: 'Entrar com Google' }).click()
   await expect(page.getByRole('alert')).toContainText('aceite os termos')
   await page.getByRole('button', { name: 'Começar', exact: true }).click()
+  await expect(page.getByRole('checkbox')).not.toBeChecked()
+  await expect(page.getByRole('button', { name: 'Criar conta com Google' })).toBeDisabled()
+  expect(writes).toHaveLength(0)
+})
+
+test('bloqueia o aceite de termos incompletos e permite carregar o documento novamente', async ({ page }) => {
+  const writes = await api(page, { authenticated: false })
+  await page.route('**/api/auth/terms', route => route.fulfill({
+    json: { version: '2', terms: 'Termos de teste' },
+  }), { times: 1 })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Começar', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('Não foi possível ler os termos de uso.')
+  await expect(page.getByRole('checkbox')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Tentar novamente' }).click()
   await expect(page.getByRole('checkbox')).not.toBeChecked()
   await expect(page.getByRole('button', { name: 'Criar conta com Google' })).toBeDisabled()
   expect(writes).toHaveLength(0)
@@ -702,6 +782,39 @@ test('exibe o limite de tentativas no login', async ({ page }) => {
   await page.goto('/?login=limited')
   await expect(page.getByRole('alert')).toContainText('Muitas tentativas')
   await expect(page.getByRole('button', { name: 'Entrar', exact: true })).toBeVisible()
+})
+
+test('rejeita respostas incompletas ao adicionar, editar, atualizar e iniciar livros', async ({ page }) => {
+  const pending: Book = { ...reading, id: 'pending', title: 'Pendente', currentPage: 0,
+    remainingPages: 1000, progressPercent: 0, status: 'QUERO_LER' }
+  await api(page, { books: [reading, pending] })
+  await page.route('**/api/books**', route => route.request().method() === 'GET'
+    ? route.fallback() : route.fulfill({ json: { id: 'incompleto' } }))
+  await page.goto('/')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  const expectInvalid = async () => {
+    await expect(page.getByRole('alert')).toHaveText('A API retornou um livro inválido.')
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await button('Cancelar').click()
+  }
+  await button('Nova leitura').click()
+  await page.getByRole('button', { name: /Pendente/ }).click()
+  await expectInvalid()
+  await button('Atualizar página de ' + reading.title).click()
+  await page.getByLabel('Página atual').fill('400')
+  await button('Salvar').click()
+  await expectInvalid()
+  await openBookEditor(page)
+  await page.getByLabel('Título').fill('Novo título')
+  await button('Salvar').click()
+  await expectInvalid()
+  await button('Adicionar livro').click()
+  await page.getByLabel('Título').fill('Novo livro')
+  await page.getByLabel('Total de páginas').fill('100')
+  await button('Salvar').click()
+  await expectInvalid()
+  await expect(page.getByText('Página 342 de 1.000')).toBeVisible()
+  await expect(page.getByText('Página 0 de 1.000')).toBeVisible()
 })
 
 test('biblioteca vazia permite adicionar livro sem autor', async ({ page }) => {

@@ -6,12 +6,14 @@ import {
   errorMessage,
   logout,
   SessionExpired,
+  startReading,
   updateBook,
   updatePage,
   type Book,
   type BookPatch,
 } from './api'
 import { Brand } from './Brand'
+import { BookProgress } from './BookProgress'
 import { BookHighlights, HighlightMaps } from './Highlights'
 
 const number = new Intl.NumberFormat('pt-BR')
@@ -35,14 +37,7 @@ function BookCard({ book, library, onEdit, onOpen }: {
         <h2><button className="book-title" onClick={onOpen}>{book.title}</button></h2>
         {book.author && <p>{book.author}</p>}
       </div>
-      <div className="progress">
-        <div className="page">
-          <span>Página {number.format(book.currentPage)} de {number.format(book.totalPages)}</span>
-          <strong>{book.progressPercent}%</strong>
-        </div>
-        <progress aria-label={'Leitura de ' + book.title} value={book.currentPage} max={book.totalPages} />
-        <p>{number.format(book.remainingPages)} {book.remainingPages === 1 ? 'página restante' : 'páginas restantes'}</p>
-      </div>
+      <BookProgress book={book} />
       <div className="book-actions">
         {library ? <>
           <button onClick={() => onEdit({ mode: 'details', book })} aria-label={'Editar livro ' + book.title}>Editar livro</button>
@@ -127,7 +122,7 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
       if (editing.mode === 'start') {
         const book = available.find(item => item.id === data.get('bookId'))
         if (!book || book.totalPages === 1) return
-        saved = await updatePage(book, 1)
+        saved = await startReading(book.id)
       } else if (editing.mode === 'progress') {
         saved = await updatePage(conflict?.current ?? editing.book, Number(data.get('currentPage')))
       } else {
