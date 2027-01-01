@@ -92,6 +92,12 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
     setNotice('')
   }
 
+  function resetEditor() {
+    setEditing(null)
+    setConflict(null)
+    setError('')
+  }
+
   async function remove(book: Book) {
     if (busy) return
     setBusy(true)
@@ -247,8 +253,15 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
       </main>}
       {editing && <dialog ref={dialog} aria-labelledby="editor-title"
         aria-describedby={editing.mode === 'delete' ? 'delete-warning' : undefined}
-        onClose={() => { setEditing(null); setConflict(null); setError('') }}
-        onCancel={event => { if (busy) event.preventDefault() }}>
+        onClose={resetEditor}
+        onCancel={event => {
+          // O navegador devolve o foco antes de emitir close. Finalize a edição no próprio Escape.
+          event.preventDefault()
+          if (!busy) {
+            dialog.current?.close()
+            resetEditor()
+          }
+        }}>
         {editing.mode === 'delete' ? (
           <div className="confirmation">
             <h2 id="editor-title">Excluir livro?</h2>
