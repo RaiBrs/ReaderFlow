@@ -29,7 +29,8 @@ public class SecurityConfig {
                 .csrf(csrf -> csrf.csrfTokenRepository(csrfTokens))
                 .requestCache(cache -> cache.disable())
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.GET, "/api/auth/csrf", GOOGLE_LOGIN, GOOGLE_CALLBACK).permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/auth/csrf", "/api/auth/terms",
+                                GOOGLE_LOGIN, GOOGLE_CALLBACK).permitAll()
                         .requestMatchers(HttpMethod.POST, GOOGLE_LOGIN).permitAll()
                         .anyRequest().authenticated())
                 .addFilterBefore(limits.loginFilter(GOOGLE_LOGIN), OAuth2AuthorizationRequestRedirectFilter.class)

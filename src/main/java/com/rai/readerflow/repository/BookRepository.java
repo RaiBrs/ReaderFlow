@@ -1,6 +1,7 @@
 package com.rai.readerflow.repository;
 
 import com.rai.readerflow.entity.Book;
+import com.rai.readerflow.exception.ApiException;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -19,4 +20,8 @@ public interface BookRepository extends JpaRepository<Book, UUID> {
     // Todas as escritas de progresso, total e destaques usam o mesmo livro como trava.
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Book> findForUpdateByIdAndOwnerId(UUID id, UUID ownerId);
+
+    default Book requireForUpdate(UUID id, UUID ownerId) {
+        return findForUpdateByIdAndOwnerId(id, ownerId).orElseThrow(ApiException::bookNotFound);
+    }
 }

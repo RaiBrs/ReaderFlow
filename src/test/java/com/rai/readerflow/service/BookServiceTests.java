@@ -27,6 +27,7 @@ class BookServiceTests {
 
     @BeforeEach
     void existingBook() {
+        when(books.requireForUpdate(bookId, owner)).thenCallRealMethod();
         book = new Book(owner, "Livro", "Autor", 1000);
         when(books.findForUpdateByIdAndOwnerId(bookId, owner)).thenReturn(Optional.of(book));
     }

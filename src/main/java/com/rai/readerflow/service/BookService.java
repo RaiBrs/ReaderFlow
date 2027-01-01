@@ -4,7 +4,7 @@ import com.rai.readerflow.dto.BookData;
 import com.rai.readerflow.dto.BookData.ReadingStatus;
 import com.rai.readerflow.entity.Book;
 import com.rai.readerflow.exception.ApiException;
-import com.rai.readerflow.exception.BookEditConflict;
+import com.rai.readerflow.exception.EditConflict;
 import com.rai.readerflow.repository.BookRepository;
 import com.rai.readerflow.repository.HighlightRepository;
 import org.springframework.stereotype.Service;
@@ -46,14 +46,14 @@ public class BookService {
 
     @Transactional
     public BookData.Response update(UUID ownerId, UUID bookId, BookData.Patch patch) {
-        Book book = lockBook(ownerId, bookId);
+        Book book = books.requireForUpdate(bookId, ownerId);
         BookData.Fields changes = patch.changes();
         BookData.Fields expected = patch.expected();
         if (expected != null && (
                 (changes.title() != null && !book.title().equals(expected.title()))
                 || (patch.authorProvided() && !Objects.equals(book.author(), expected.author()))
                 || (changes.totalPages() != null && !Objects.equals(book.totalPages(), expected.totalPages())))) {
-            throw new BookEditConflict(response(book));
+            throw new EditConflict(response(book));
         }
 
         String title = changes.title() == null ? book.title() : changes.title();
@@ -77,10 +77,23 @@ public class BookService {
     }
 
     @Transactional
+    public BookData.Response startReading(UUID ownerId, UUID bookId) {
+        Book book = books.requireForUpdate(bookId, ownerId);
+        if (book.currentPage() != 0) {
+            throw new EditConflict(response(book));
+        }
+        if (book.totalPages() == 1) {
+            throw new EditConflict("O livro tem uma página. Atualize pela Biblioteca para concluir.", response(book));
+        }
+        book.updateProgress(1);
+        return response(book);
+    }
+
+    @Transactional
     public BookData.Response updateProgress(UUID ownerId, UUID bookId, int page, Integer expectedPage) {
-        Book book = lockBook(ownerId, bookId);
+        Book book = books.requireForUpdate(bookId, ownerId);
         if (expectedPage != null && book.currentPage() != expectedPage) {
-            throw new BookEditConflict(response(book));
+            throw new EditConflict(response(book));
         }
         if (page < 0 || page > book.totalPages()) {
             throw ApiException.invalid("currentPage deve estar entre 0 e " + book.totalPages() + ".");
@@ -93,12 +106,7 @@ public class BookService {
     @Transactional
     public void delete(UUID ownerId, UUID bookId) {
         // A FK remove os destaques na mesma operação de exclusão no banco.
-        books.delete(lockBook(ownerId, bookId));
-    }
-
-    private Book lockBook(UUID ownerId, UUID bookId) {
-        return books.findForUpdateByIdAndOwnerId(bookId, ownerId)
-                .orElseThrow(ApiException::bookNotFound);
+        books.delete(books.requireForUpdate(bookId, ownerId));
     }
 
     private static void validateTitle(String title) {

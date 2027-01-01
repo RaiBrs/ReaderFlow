@@ -28,6 +28,7 @@ class HighlightServiceTests {
 
     @BeforeEach
     void existingBook() {
+        when(books.requireForUpdate(bookId, owner)).thenCallRealMethod();
         when(books.findForUpdateByIdAndOwnerId(bookId, owner))
                 .thenReturn(Optional.of(new Book(owner, "Livro", null, 100)));
         when(highlights.save(any(Highlight.class))).thenAnswer(call -> call.getArgument(0));
@@ -68,7 +69,7 @@ class HighlightServiceTests {
         Highlight highlight = new Highlight(bookId, 42, null);
         when(highlights.findByIdAndBookId(highlightId, bookId)).thenReturn(Optional.of(highlight));
         assertThrows(ApiException.class, () -> service.update(owner, bookId, highlightId,
-                new HighlightData.Patch(true, null, false, null)));
+                new HighlightData.Patch(true, false, new HighlightData.Fields(null, null), null)));
         assertEquals(42, highlight.page());
     }
 
@@ -87,7 +88,7 @@ class HighlightServiceTests {
         Highlight highlight = new Highlight(bookId, 42, "Original");
         when(highlights.findByIdAndBookId(highlightId, bookId)).thenReturn(Optional.of(highlight));
         assertEquals(content, service.update(owner, bookId, highlightId,
-                new HighlightData.Patch(false, null, true, content)).content());
+                new HighlightData.Patch(false, true, new HighlightData.Fields(null, content), null)).content());
     }
 
     @ParameterizedTest
@@ -100,7 +101,7 @@ class HighlightServiceTests {
         Highlight highlight = new Highlight(bookId, 42, "Original");
         when(highlights.findByIdAndBookId(highlightId, bookId)).thenReturn(Optional.of(highlight));
         assertThrows(ApiException.class, () -> service.update(owner, bookId, highlightId,
-                new HighlightData.Patch(true, 50, true, content)));
+                new HighlightData.Patch(true, true, new HighlightData.Fields(50, content), null)));
         assertEquals(42, highlight.page());
         assertEquals("Original", highlight.content());
     }

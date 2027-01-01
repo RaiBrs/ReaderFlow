@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import static com.rai.readerflow.controller.CurrentUser.ownerId;
+
 @RestController
 @RequestMapping("/api/books")
 public class BookController {
@@ -24,7 +26,7 @@ public class BookController {
     ResponseEntity<BookData.Response> create(Principal principal, @RequestBody Map<String, Object> body) {
         JsonFields.allowOnly(body, "title", "author", "totalPages");
         BookData.Response book = books.create(
-                UUID.fromString(principal.getName()),
+                ownerId(principal),
                 JsonFields.text(body, "title", true),
                 JsonFields.text(body, "author", false),
                 JsonFields.integer(body, "totalPages", true));
@@ -33,12 +35,12 @@ public class BookController {
 
     @GetMapping
     List<BookData.Response> list(Principal principal) {
-        return books.list(UUID.fromString(principal.getName()));
+        return books.list(ownerId(principal));
     }
 
     @GetMapping("/{bookId}")
     BookData.Response get(Principal principal, @PathVariable UUID bookId) {
-        return books.get(UUID.fromString(principal.getName()), bookId);
+        return books.get(ownerId(principal), bookId);
     }
 
     @PatchMapping("/{bookId}")
@@ -47,7 +49,7 @@ public class BookController {
         Map<?, ?> expected = JsonFields.expected(body);
         BookData.Patch patch = new BookData.Patch(fields(body), expected == null ? null : fields(expected),
                 body.containsKey("author"));
-        return books.update(UUID.fromString(principal.getName()), bookId, patch);
+        return books.update(ownerId(principal), bookId, patch);
     }
 
     private static BookData.Fields fields(Map<?, ?> body) {
@@ -57,19 +59,24 @@ public class BookController {
                 JsonFields.integer(body, "totalPages", body.containsKey("totalPages")));
     }
 
+    @PostMapping("/{bookId}/start")
+    BookData.Response startReading(Principal principal, @PathVariable UUID bookId) {
+        return books.startReading(ownerId(principal), bookId);
+    }
+
     @PatchMapping("/{bookId}/progress")
     BookData.Response updateProgress(
             Principal principal, @PathVariable UUID bookId, @RequestBody Map<String, Object> body) {
         JsonFields.allowOnly(body, "currentPage", "expected");
         Map<?, ?> expected = JsonFields.expected(body);
         return books.updateProgress(
-                UUID.fromString(principal.getName()), bookId, JsonFields.integer(body, "currentPage", true),
+                ownerId(principal), bookId, JsonFields.integer(body, "currentPage", true),
                 expected == null ? null : JsonFields.integer(expected, "currentPage", true));
     }
 
     @DeleteMapping("/{bookId}")
     ResponseEntity<Void> delete(Principal principal, @PathVariable UUID bookId) {
-        books.delete(UUID.fromString(principal.getName()), bookId);
+        books.delete(ownerId(principal), bookId);
         return ResponseEntity.noContent().build();
     }
 }

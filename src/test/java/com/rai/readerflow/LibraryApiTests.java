@@ -25,6 +25,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.hamcrest.Matchers.hasSize;
+import static com.rai.readerflow.dto.AuthData.CURRENT_TERMS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -261,6 +262,55 @@ class LibraryApiTests {
                 .andExpect(status().isNotFound());
         mvc.perform(request(get(ownedBook + "/highlights"), owner)).andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].page").value(42));
+    }
+
+    @Test
+    void protectsHighlightFieldsAcrossStaleEdits() throws Exception {
+        Client reader = googleLogin();
+        String book = createBook(reader, "Memórias", 100);
+        String url = book + "/highlights/" + createHighlight(reader, book);
+        mvc.perform(json(patch(url), reader, """
+                {"content":"Novo texto","expected":{"content":null}}
+                """)).andExpect(status().isOk());
+        mvc.perform(json(patch(url), reader, """
+                {"page":11,"expected":{"page":42}}
+                """)).andExpect(status().isOk()).andExpect(jsonPath("$.content").value("Novo texto"));
+        mvc.perform(json(patch(url), reader, """
+                {"content":"Rascunho","expected":{"content":null}}
+                """)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.current.page").value(11))
+                .andExpect(jsonPath("$.current.content").value("Novo texto"));
+        mvc.perform(json(patch(url), reader, """
+                {"page":null,"expected":{"page":42}}
+                """)).andExpect(status().isConflict());
+        mvc.perform(json(patch(url), reader, """
+                {"page":null,"expected":{"content":"Novo texto"}}
+                """)).andExpect(status().isBadRequest());
+        mvc.perform(json(patch(url), reader, """
+                {"page":null,"expected":{"page":11}}
+                """)).andExpect(status().isOk()).andExpect(jsonPath("$.page").isEmpty())
+                .andExpect(jsonPath("$.content").value("Novo texto"));
+    }
+
+    @Test
+    void checksCurrentTotalWhenStartingAndAllowsManualCompletion() throws Exception {
+        Client reader = googleLogin();
+        String book = createBook(reader, "Poema", 100);
+        mvc.perform(json(patch(book), reader, """
+                {"totalPages":1,"expected":{"totalPages":100}}
+                """)).andExpect(status().isOk());
+        mvc.perform(request(post(book + "/start"), reader)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.current.totalPages").value(1))
+                .andExpect(jsonPath("$.current.currentPage").value(0));
+        mvc.perform(json(patch(book + "/progress"), reader, """
+                {"currentPage":1,"expected":{"currentPage":0}}
+                """)).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CONCLUIDO"));
+        String another = createBook(reader, "Romance", 200);
+        mvc.perform(request(post(another + "/start"), googleLogin())).andExpect(status().isNotFound());
+        mvc.perform(request(post(another + "/start"), reader)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("LENDO"));
+        mvc.perform(request(post(another + "/start"), reader)).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.current.currentPage").value(1));
     }
 
     @Test
@@ -502,16 +552,31 @@ class LibraryApiTests {
     }
 
     @Test
+    void signupAcceptsTheVersionShownToAnonymousVisitors() throws Exception {
+        MvcResult document = mvc.perform(get("/api/auth/terms"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.terms").isNotEmpty())
+                .andExpect(jsonPath("$.privacy").isNotEmpty())
+                .andExpect(jsonPath("$.version").isNotEmpty()).andReturn();
+        String version = JsonPath.read(document.getResponse().getContentAsString(), "$.version");
+        String subject = UUID.randomUUID().toString();
+        MockHttpServletRequestBuilder form = post(GOOGLE).param("accepted", "true").param("termsVersion", version);
+        googleCallback(csrf(null), form, subject, subject + "@gmail.com", true).andExpect(redirectedUrl("/"));
+        assertEquals(version, database.sql("SELECT terms_version FROM users WHERE google_subject = :subject")
+                .param("subject", subject).query(String.class).single());
+    }
+
+    @Test
     void signupRequiresCsrfAndCurrentTerms() throws Exception {
         Client anonymous = csrf(null);
-        mvc.perform(post(GOOGLE).session(anonymous.session()).param("accepted", "true").param("termsVersion", "1"))
+        mvc.perform(signupForm().session(anonymous.session()))
                 .andExpect(status().isForbidden());
         String subject = UUID.randomUUID().toString();
         for (var form : new MockHttpServletRequestBuilder[]{
-                post(GOOGLE).param("termsVersion", "1"),
-                post(GOOGLE).param("accepted", "false").param("termsVersion", "1"),
+                post(GOOGLE).param("termsVersion", CURRENT_TERMS.version()),
+                post(GOOGLE).param("accepted", "false").param("termsVersion", CURRENT_TERMS.version()),
                 post(GOOGLE).param("accepted", "true").param("termsVersion", "0"),
-                get(GOOGLE).param("accepted", "true").param("termsVersion", "1")}) {
+                get(GOOGLE).param("accepted", "true").param("termsVersion", CURRENT_TERMS.version())}) {
             googleCallback(anonymous, form, subject, subject + "@gmail.com", true)
                     .andExpect(redirectedUrl("/?login=consent"));
         }
@@ -527,8 +592,8 @@ class LibraryApiTests {
         signup(anonymous, subject, email, true).andExpect(redirectedUrl("/"));
         assertEquals(1L, database.sql("""
                 SELECT count(*) FROM users WHERE google_subject = :subject
-                AND terms_version = '1' AND terms_accepted_at IS NOT NULL
-                """).param("subject", subject).query(Long.class).single());
+                AND terms_version = :version AND terms_accepted_at IS NOT NULL
+                """).param("subject", subject).param("version", CURRENT_TERMS.version()).query(Long.class).single());
         login(csrf(null), subject, email, true).andExpect(redirectedUrl("/"));
     }
 
@@ -675,7 +740,7 @@ class LibraryApiTests {
     }
 
     private static MockHttpServletRequestBuilder signupForm() {
-        return post(GOOGLE).param("accepted", "true").param("termsVersion", "1");
+        return post(GOOGLE).param("accepted", "true").param("termsVersion", CURRENT_TERMS.version());
     }
 
     private ResultActions signup(Client anonymous, String subject, String email, boolean verified) throws Exception {

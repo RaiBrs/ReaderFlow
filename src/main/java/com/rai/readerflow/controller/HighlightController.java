@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import static com.rai.readerflow.controller.CurrentUser.ownerId;
+
 @RestController
 @RequestMapping("/api/books/{bookId}/highlights")
 public class HighlightController {
@@ -25,29 +27,35 @@ public class HighlightController {
     HighlightData.Response create(Principal principal, @PathVariable UUID bookId, @RequestBody Map<String, Object> body) {
         JsonFields.allowOnly(body, "page", "content");
         return highlights.create(
-                UUID.fromString(principal.getName()), bookId,
+                ownerId(principal), bookId,
                 JsonFields.integer(body, "page", false), JsonFields.text(body, "content", false));
     }
 
     @GetMapping
     List<HighlightData.Response> list(Principal principal, @PathVariable UUID bookId) {
-        return highlights.list(UUID.fromString(principal.getName()), bookId);
+        return highlights.list(ownerId(principal), bookId);
     }
 
     @PatchMapping("/{highlightId}")
     HighlightData.Response update(
             Principal principal, @PathVariable UUID bookId, @PathVariable UUID highlightId,
             @RequestBody Map<String, Object> body) {
-        JsonFields.allowOnly(body, "page", "content");
+        JsonFields.allowOnly(body, "page", "content", "expected");
+        Map<?, ?> expected = JsonFields.expected(body);
         HighlightData.Patch patch = new HighlightData.Patch(
-                body.containsKey("page"), JsonFields.integer(body, "page", false),
-                body.containsKey("content"), JsonFields.text(body, "content", false));
-        return highlights.update(UUID.fromString(principal.getName()), bookId, highlightId, patch);
+                body.containsKey("page"), body.containsKey("content"),
+                fields(body), expected == null ? null : fields(expected));
+        return highlights.update(ownerId(principal), bookId, highlightId, patch);
+    }
+
+    private static HighlightData.Fields fields(Map<?, ?> body) {
+        return new HighlightData.Fields(
+                JsonFields.integer(body, "page", false), JsonFields.text(body, "content", false));
     }
 
     @DeleteMapping("/{highlightId}")
     ResponseEntity<Void> delete(Principal principal, @PathVariable UUID bookId, @PathVariable UUID highlightId) {
-        highlights.delete(UUID.fromString(principal.getName()), bookId, highlightId);
+        highlights.delete(ownerId(principal), bookId, highlightId);
         return ResponseEntity.noContent().build();
     }
 }

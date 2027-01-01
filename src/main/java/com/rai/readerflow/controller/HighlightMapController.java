@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import static com.rai.readerflow.controller.CurrentUser.ownerId;
+
 @RestController
 @RequestMapping("/api")
 public class HighlightMapController {
@@ -22,30 +24,30 @@ public class HighlightMapController {
 
     @GetMapping("/highlights")
     List<HighlightMapData.Entry> entries(Principal principal) {
-        return map.entries(UUID.fromString(principal.getName()));
+        return map.entries(ownerId(principal));
     }
 
     @GetMapping("/highlight-maps")
     List<HighlightMapData.MapSummary> maps(Principal principal) {
-        return map.maps(UUID.fromString(principal.getName()));
+        return map.maps(ownerId(principal));
     }
 
     @PostMapping("/highlight-maps")
     @ResponseStatus(HttpStatus.CREATED)
     HighlightMapData.MapSummary create(Principal principal, @RequestBody Map<String, Object> body) {
         JsonFields.allowOnly(body, "name", "bookId");
-        return map.create(UUID.fromString(principal.getName()), JsonFields.text(body, "name", true), bookId(body));
+        return map.create(ownerId(principal), JsonFields.text(body, "name", true), bookId(body));
     }
 
     @GetMapping("/highlight-maps/{mapId}/links")
     List<HighlightMapData.Link> links(Principal principal, @PathVariable UUID mapId) {
-        return map.links(UUID.fromString(principal.getName()), mapId);
+        return map.links(ownerId(principal), mapId);
     }
 
     @PatchMapping("/highlight-maps/{mapId}")
     HighlightMapData.MapSummary update(Principal principal, @PathVariable UUID mapId, @RequestBody Map<String, Object> body) {
         JsonFields.allowOnly(body, "name", "bookId");
-        return map.update(UUID.fromString(principal.getName()), mapId, JsonFields.text(body, "name", true), bookId(body));
+        return map.update(ownerId(principal), mapId, JsonFields.text(body, "name", true), bookId(body));
     }
 
     private static UUID bookId(Map<String, Object> body) {
@@ -63,18 +65,18 @@ public class HighlightMapController {
     @DeleteMapping("/highlight-maps/{mapId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void delete(Principal principal, @PathVariable UUID mapId) {
-        map.delete(UUID.fromString(principal.getName()), mapId);
+        map.delete(ownerId(principal), mapId);
     }
 
     @PutMapping("/highlight-maps/{mapId}/links/{first}/{second}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void connect(Principal principal, @PathVariable UUID mapId, @PathVariable UUID first, @PathVariable UUID second) {
-        map.connect(UUID.fromString(principal.getName()), mapId, first, second);
+        map.connect(ownerId(principal), mapId, first, second);
     }
 
     @DeleteMapping("/highlight-maps/{mapId}/links/{first}/{second}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void disconnect(Principal principal, @PathVariable UUID mapId, @PathVariable UUID first, @PathVariable UUID second) {
-        map.disconnect(UUID.fromString(principal.getName()), mapId, first, second);
+        map.disconnect(ownerId(principal), mapId, first, second);
     }
 }

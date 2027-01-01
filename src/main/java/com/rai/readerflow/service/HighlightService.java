@@ -4,12 +4,14 @@ import com.rai.readerflow.dto.HighlightData;
 import com.rai.readerflow.entity.Book;
 import com.rai.readerflow.entity.Highlight;
 import com.rai.readerflow.exception.ApiException;
+import com.rai.readerflow.exception.EditConflict;
 import com.rai.readerflow.repository.BookRepository;
 import com.rai.readerflow.repository.HighlightRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -25,7 +27,7 @@ public class HighlightService {
 
     @Transactional
     public HighlightData.Response create(UUID ownerId, UUID bookId, Integer page, String content) {
-        Book book = lockBook(ownerId, bookId);
+        Book book = books.requireForUpdate(bookId, ownerId);
         validate(book, page, content);
         return response(highlights.save(new Highlight(bookId, page, normalize(content))));
     }
@@ -41,10 +43,17 @@ public class HighlightService {
 
     @Transactional
     public HighlightData.Response update(UUID ownerId, UUID bookId, UUID highlightId, HighlightData.Patch patch) {
-        Book book = lockBook(ownerId, bookId);
+        Book book = books.requireForUpdate(bookId, ownerId);
         Highlight highlight = findHighlight(bookId, highlightId);
-        Integer page = patch.pageProvided() ? patch.page() : highlight.page();
-        String content = patch.contentProvided() ? patch.content() : highlight.content();
+        HighlightData.Fields expected = patch.expected();
+        if (expected != null && (
+                (patch.pageProvided() && !Objects.equals(highlight.page(), expected.page()))
+                || (patch.contentProvided() && !Objects.equals(highlight.content(), expected.content())))) {
+            throw new EditConflict(response(highlight));
+        }
+
+        Integer page = patch.pageProvided() ? patch.changes().page() : highlight.page();
+        String content = patch.contentProvided() ? patch.changes().content() : highlight.content();
 
         // Valida o estado final após combinar os campos presentes com os valores atuais.
         validate(book, page, content);
@@ -54,13 +63,8 @@ public class HighlightService {
 
     @Transactional
     public void delete(UUID ownerId, UUID bookId, UUID highlightId) {
-        lockBook(ownerId, bookId);
+        books.requireForUpdate(bookId, ownerId);
         highlights.delete(findHighlight(bookId, highlightId));
-    }
-
-    private Book lockBook(UUID ownerId, UUID bookId) {
-        return books.findForUpdateByIdAndOwnerId(bookId, ownerId)
-                .orElseThrow(ApiException::bookNotFound);
     }
 
     private Highlight findHighlight(UUID bookId, UUID highlightId) {
