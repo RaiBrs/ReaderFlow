@@ -57,6 +57,7 @@
 .intro button:focus-visible { outline-color: #211810; }
 .intro img {
   width: 100%;
+  height: auto;
   display: block;
   mask-image: linear-gradient(90deg, transparent, black 2%, black 98%, transparent),
               linear-gradient(transparent, black 7%, black 94%, transparent);
@@ -168,6 +169,6 @@
   .intro { padding: 28px 22px 16px; }
   .intro h1 { font-size: clamp(36px, 9vw, 55px); }
   .intro p { margin-block: 16px 22px; }
-  .intro img { max-width: 330px; justify-self: center; }
+  .intro picture { width: 100%; max-width: 330px; justify-self: center; }
   .reading-example { margin-block: 24px; }
 }

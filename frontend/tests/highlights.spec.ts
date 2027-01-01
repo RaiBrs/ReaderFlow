@@ -147,6 +147,7 @@ test('salva, edita e reencontra texto e página nos detalhes do livro', async ({
 })
 
 test('encontra o mesmo destaque com e sem acentos no livro e no mapa', async ({ page }) => {
+  let fullReads = 0
   const book: Book = {
     id: 'book', title: 'Memórias', author: null, totalPages: 100,
     currentPage: 40, progressPercent: 40, remainingPages: 60, status: 'LENDO',
@@ -162,8 +163,13 @@ test('encontra o mesmo destaque com e sem acentos no livro e no mapa', async ({ 
     if (path === '/api/highlight-maps') {
       return route.fulfill({ json: [{ id: 'map', name: 'Ideias', bookId: book.id }] })
     }
-    if (path === '/api/highlight-maps/map/links') return route.fulfill({ json: [] })
+    if (path === '/api/highlight-maps/map/overview') {
+      return route.fulfill({ json: {
+        entries: [{ ...notes[0], bookId: book.id, bookTitle: book.title }], links: [], hasMore: true,
+      } })
+    }
     if (path === '/api/highlights') {
+      fullReads++
       return route.fulfill({ json: notes.map(note => ({ ...note, bookId: book.id, bookTitle: book.title })) })
     }
     throw new Error('Requisição inesperada: ' + path)
@@ -180,6 +186,8 @@ test('encontra o mesmo destaque com e sem acentos no livro e no mapa', async ({ 
 
   await page.getByRole('button', { name: 'Mapas', exact: true }).click()
   await page.getByRole('button', { name: 'Ideias Memórias' }).click()
+  await expect(page.getByRole('region', { name: 'Destaque selecionado' })).toContainText('Ação e escolha')
+  expect(fullReads).toBe(0)
   await page.getByRole('button', { name: 'Lista', exact: true }).click()
   const search = page.getByRole('searchbox', { name: 'Buscar destaques' })
   const results = page.getByRole('listitem')
@@ -198,6 +206,7 @@ test('encontra o mesmo destaque com e sem acentos no livro e no mapa', async ({ 
   await expect(results).toHaveText([/Outra ideia/])
   await search.fill('   ')
   await expect(results).toHaveCount(2)
+  expect(fullReads).toBe(1)
 })
 
 test('permite escolher um destaque de outro livro quando o principal está vazio', async ({ page }) => {
@@ -207,7 +216,9 @@ test('permite escolher um destaque de outro livro quando o principal está vazio
   await page.route('**/api/highlight-maps', route => route.fulfill({
     json: [{ id: 'map', name: 'Ideias', bookId: book.id }],
   }))
-  await page.route('**/api/highlight-maps/map/links', route => route.fulfill({ json: [] }))
+  await page.route('**/api/highlight-maps/map/overview', route => route.fulfill({
+    json: { entries: [], links: [], hasMore: true },
+  }))
   await page.route('**/api/highlights', route => route.fulfill({
     json: [{ id: 'note', bookId: 'other', bookTitle: 'Outro', page: 10, content: 'Reflexão' }],
   }))
@@ -223,32 +234,35 @@ test('permite escolher um destaque de outro livro quando o principal está vazio
   await expect(page.getByRole('region', { name: 'Destaque selecionado' })).toContainText('Reflexão')
 })
 
-test('cancela as duas consultas pendentes ao voltar à galeria de mapas', async ({ page }) => {
-  await page.route('**/api/books', route => route.fulfill({ json: [] }))
-  await page.route('**/api/highlight-maps', route => route.fulfill({ json: [{ id: 'map', name: 'Ideias', bookId: null }] }))
-  const paths = ['/api/highlights', '/api/highlight-maps/map/links']
-  let release!: () => void
-  const pending = new Promise<void>(resolve => { release = resolve })
-  for (const path of paths) {
+for (const full of [false, true]) {
+  test('cancela a consulta de ' + (full ? 'lista' : 'mapa') + ' ao voltar à galeria', async ({ page }) => {
+    await page.route('**/api/books', route => route.fulfill({ json: [] }))
+    await page.route('**/api/highlight-maps', route => route.fulfill({ json: [{ id: 'map', name: 'Ideias', bookId: null }] }))
+    const overview = '/api/highlight-maps/map/overview'
+    const path = full ? '/api/highlights' : overview
+    let release!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    if (full) await page.route('**' + overview, route => route.fulfill({ json: { entries: [], links: [], hasMore: true } }))
     await page.route('**' + path, async route => {
       await pending
       await route.fulfill({ json: [] })
     })
-  }
-  await page.goto('/')
-  await page.getByRole('button', { name: 'Mapas', exact: true }).click()
-  const requests = paths.map(path => page.waitForRequest('**' + path))
-  await page.getByRole('button', { name: 'Ideias Sem livro vinculado' }).click()
-  await Promise.all(requests)
-  const canceled = paths.map(path => page.waitForEvent('requestfailed', request => request.url().endsWith(path)))
-  try {
-    await page.getByRole('button', { name: 'Voltar aos mapas' }).click()
-    await Promise.all(canceled)
-    await expect(page.getByRole('alert')).toHaveCount(0)
-  } finally {
-    release()
-  }
-})
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Mapas', exact: true }).click()
+    const request = page.waitForRequest('**' + path)
+    await page.getByRole('button', { name: 'Ideias Sem livro vinculado' }).click()
+    if (full) await page.getByRole('button', { name: 'Lista', exact: true }).click()
+    await request
+    const canceled = page.waitForEvent('requestfailed', request => request.url().endsWith(path))
+    try {
+      await page.getByRole('button', { name: 'Voltar aos mapas' }).click()
+      await canceled
+      await expect(page.getByRole('alert')).toHaveCount(0)
+    } finally {
+      release()
+    }
+  })
+}
 
 test('registra uma página, conecta ideias entre livros e revisita o mapa', async ({ page }) => {
   const first: Book = {
@@ -279,8 +293,12 @@ test('registra uma página, conecta ideias entre livros e revisita o mapa', asyn
         notes.get(book.id)?.map(note => ({ ...note, bookId: book.id, bookTitle: book.title })) ?? []) })
     }
     if (path === '/api/highlight-maps' && method === 'GET') return route.fulfill({ json: maps })
-    if (path === '/api/highlight-maps/other-map/links') return route.fulfill({ json: [] })
-    if (path === '/api/highlight-maps/prison/links' && method === 'GET') return route.fulfill({ json: links })
+    if (path.endsWith('/overview')) {
+      const connected = path.includes('/prison/') && links.length > 0
+      const entries = (connected ? [first, second] : [first]).flatMap(book =>
+        notes.get(book.id)?.map(note => ({ ...note, bookId: book.id, bookTitle: book.title })) ?? [])
+      return route.fulfill({ json: { entries, links: connected ? links : [], hasMore: !connected } })
+    }
     if (path === '/api/books/first/highlights' && method === 'GET') return route.fulfill({ json: notes.get(first.id) })
     expect(req.headers()['x-csrf-token']).toBe('reader')
     if (path === '/api/highlight-maps/other-map' && method === 'PATCH') {
@@ -366,7 +384,9 @@ test('registra uma página, conecta ideias entre livros e revisita o mapa', asyn
   await page.getByLabel('Nome do mapa').fill('Dantès na prisão')
   await page.getByLabel('Livro principal').selectOption(first.id)
   await saveWhileNavigationIsBlocked('highlight-maps', 'Criar mapa')
-  await page.getByLabel('Conectar a outro destaque').selectOption('second-note')
+  const selector = page.getByLabel('Conectar a outro destaque')
+  await selector.focus()
+  await selector.selectOption('second-note')
   await page.getByRole('button', { name: 'Conectar', exact: true }).click()
   const navigation = page.getByRole('navigation', { name: 'Leituras' })
   const back = page.getByRole('button', { name: 'Voltar aos mapas' })
@@ -410,6 +430,64 @@ test('registra uma página, conecta ideias entre livros e revisita o mapa', asyn
   await expect(page.getByText('Conexão removida.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Desconectar' })).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test('renomear em outra aba preserva o livro principal alterado', async ({ page, context }) => {
+  const book = { id: 'first', title: 'Primeiro', author: null, totalPages: 100,
+    currentPage: 0, remainingPages: 100, progressPercent: 0, status: 'QUERO_LER' }
+  let map = { id: 'map', name: 'Ideias', bookId: book.id }
+  const writes: unknown[] = []
+  await context.route('**/api/books', route => route.fulfill({ json: [book, { ...book, id: 'second', title: 'Segundo' }] }))
+  await context.route('**/api/auth/csrf', route => route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'reader' } }))
+  await context.route('**/api/highlight-maps', route => route.fulfill({ json: [map] }))
+  await context.route('**/api/highlight-maps/map', route => {
+    const changes = route.request().postDataJSON()
+    writes.push(changes)
+    map = { ...map, ...changes }
+    return route.fulfill({ json: map })
+  })
+  const other = await context.newPage()
+  for (const tab of [page, other]) {
+    await tab.goto('/')
+    await tab.getByRole('button', { name: 'Mapas', exact: true }).click()
+    await tab.getByRole('button', { name: 'Editar mapa Ideias' }).click()
+  }
+  await other.getByLabel('Livro principal').selectOption('second')
+  await other.getByRole('button', { name: 'Salvar alterações' }).click()
+  await expect(other.getByRole('button', { name: 'Ideias Segundo' })).toBeVisible()
+  await page.getByLabel('Nome do mapa').fill('Novo nome')
+  await page.getByRole('button', { name: 'Salvar alterações' }).click()
+  await expect(page.getByRole('button', { name: 'Novo nome Segundo' })).toBeVisible()
+  expect(writes).toEqual([{ name: 'Ideias', bookId: 'second' }, { name: 'Novo nome' }])
+  await page.reload()
+  await page.getByRole('button', { name: 'Mapas', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Novo nome Segundo' })).toBeVisible()
+})
+
+test('abrir livro ausente na lista consulta a API e preserva o mapa em caso de erro', async ({ page }) => {
+  const book = { id: 'new', title: 'Novo livro', author: null, totalPages: 100,
+    currentPage: 0, remainingPages: 100, progressPercent: 0, status: 'QUERO_LER' }
+  await page.route('**/api/books', route => route.fulfill({ json: [] }))
+  await page.route('**/api/highlight-maps', route => route.fulfill({ json: [{ id: 'map', name: 'Ideias', bookId: 'new' }] }))
+  await page.route('**/api/highlight-maps/map/overview', route => route.fulfill({
+    json: { entries: [], links: [], hasMore: false },
+  }))
+  await page.route('**/api/books/new', route => route.fulfill({ json: book }))
+  await page.route('**/api/books/new', route => route.fulfill({
+    status: 404, json: { detail: 'Livro não encontrado.' },
+  }), { times: 1 })
+  await page.route('**/api/books/new/highlights', route => route.fulfill({ json: [] }))
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Mapas', exact: true }).click()
+  await page.getByRole('button', { name: 'Ideias Sem livro vinculado', exact: true }).click()
+  const open = page.getByRole('button', { name: 'Abrir livro' })
+  await open.click()
+  await expect(page.getByRole('alert')).toHaveText('Livro não encontrado.')
+  await expect(page.getByRole('heading', { name: 'Ideias' })).toBeVisible()
+  await open.click()
+  await expect(page.getByRole('heading', { name: 'Novo livro' })).toBeVisible()
+  await page.getByRole('button', { name: 'Biblioteca', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Novo livro' })).toHaveCount(1)
 })
 
 test('ordena mapas em português com desempate por ID após salvar e recarregar', async ({ page }) => {
@@ -475,7 +553,9 @@ test('abre Mapas pela navegação, vincula um livro e só exclui após confirma�
       expect(request.postDataJSON()).toEqual({ name: 'Memória', bookId: book.id })
       return route.fulfill({ status: 201, json: { id: 'map', ...request.postDataJSON() } })
     }
-    if (path === '/api/highlights' || path === '/api/highlight-maps/map/links') return route.fulfill({ json: [] })
+    if (path === '/api/highlight-maps/map/overview') {
+      return route.fulfill({ json: { entries: [], links: [], hasMore: false } })
+    }
     if (path === '/api/highlight-maps/map' && request.method() === 'DELETE') {
       expect(request.headers()['x-csrf-token']).toBe('reader')
       deletions++

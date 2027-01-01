@@ -101,6 +101,43 @@ class LibraryApiTests {
     }
 
     @Test
+    void mapOverviewLoadsOnlyTheInitialFocusOrConnectedHighlights() throws Exception {
+        Client owner = googleLogin();
+        Client other = googleLogin();
+        String first = createBook(owner, "Primeiro", 100);
+        String second = createBook(owner, "Segundo", 100);
+        String initial = createHighlight(owner, first);
+        String connected = createHighlight(owner, second);
+        String map = createMap(owner, "Ideias");
+        String overview = map + "/overview";
+        mvc.perform(request(get(overview), other)).andExpect(status().isNotFound());
+        mvc.perform(request(get(overview), owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.entries", hasSize(1)))
+                .andExpect(jsonPath("$.entries[0].id").value(initial))
+                .andExpect(jsonPath("$.hasMore").value(true));
+        String secondId = second.substring(BOOKS.length() + 1);
+        mvc.perform(json(patch(map), owner, """
+                {"name":"Ideias","bookId":"%s"}
+                """.formatted(secondId))).andExpect(status().isOk());
+        mvc.perform(json(patch(map), owner, """
+                {"name":"Novo nome"}
+                """)).andExpect(status().isOk()).andExpect(jsonPath("$.bookId").value(secondId));
+        mvc.perform(request(get(overview), owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.entries[0].id").value(connected));
+        mvc.perform(request(put(map + "/links/" + initial + "/" + connected), owner))
+                .andExpect(status().isNoContent());
+        mvc.perform(request(get(overview), owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.links", hasSize(1)))
+                .andExpect(jsonPath("$.entries", hasSize(2)))
+                .andExpect(jsonPath("$.hasMore").value(false));
+        createHighlight(owner, first);
+        mvc.perform(request(get(overview), owner)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.entries", hasSize(2)))
+                .andExpect(jsonPath("$.hasMore").value(true));
+        mvc.perform(request(get("/api/highlights"), owner)).andExpect(jsonPath("$", hasSize(3)));
+    }
+
+    @Test
     void linksOnlyOwnedBooksAndDeletesOnlyTheSelectedMap() throws Exception {
         Client owner = googleLogin();
         Client other = googleLogin();

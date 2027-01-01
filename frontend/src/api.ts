@@ -88,9 +88,11 @@ export function listHighlightMaps(signal?: AbortSignal) {
   return readList('/highlight-maps', isMap, signal)
 }
 
-export async function saveHighlightMap(name: string, bookId: string, id?: string) {
-  const path = '/highlight-maps' + (id ? '/' + encodeURIComponent(id) : '')
-  const map = await write(path, { name, bookId }, id ? 'PATCH' : 'POST')
+export async function saveHighlightMap(name: string, bookId: string, original: HighlightMap | null) {
+  const path = '/highlight-maps' + (original ? '/' + encodeURIComponent(original.id) : '')
+  // Omitir o vínculo intacto preserva uma troca de livro feita em outra aba.
+  const body = original?.bookId === bookId ? { name } : { name, bookId }
+  const map = await write(path, body, original ? 'PATCH' : 'POST')
   if (!isMap(map)) throw new Error('A API retornou um mapa inválido.')
   return map
 }
@@ -103,8 +105,13 @@ function linkPath(mapId: string) {
   return '/highlight-maps/' + encodeURIComponent(mapId) + '/links'
 }
 
-export function listHighlightLinks(mapId: string, signal?: AbortSignal) {
-  return readList(linkPath(mapId), isLink, signal)
+export async function getMapOverview(mapId: string, signal: AbortSignal) {
+  const result = await request('/highlight-maps/' + encodeURIComponent(mapId) + '/overview', { signal })
+  if (!isObject(result) || !Array.isArray(result.entries) || !result.entries.every(isEntry)
+    || !Array.isArray(result.links) || !result.links.every(isLink) || typeof result.hasMore !== 'boolean') {
+    throw new Error('A API retornou um mapa inválido.')
+  }
+  return { entries: result.entries, links: result.links, hasMore: result.hasMore }
 }
 
 type HighlightFields = Omit<Highlight, 'id'>
@@ -259,6 +266,12 @@ export async function listBooks(signal?: AbortSignal) {
     throw new Error('Lista de livros inválida.')
   }
   return data
+}
+
+export async function getBook(id: string) {
+  const book = await request('/books/' + encodeURIComponent(id))
+  if (!isBook(book) || book.id !== id || !book.title.trim()) throw new Error('A API retornou um livro inválido.')
+  return book
 }
 
 export async function deleteBook(id: string) {

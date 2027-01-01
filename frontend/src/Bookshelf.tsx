@@ -4,6 +4,7 @@ import {
   BookEditConflict,
   deleteBook,
   errorMessage,
+  getBook,
   logout,
   SessionExpired,
   startReading,
@@ -191,6 +192,16 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
     }
   }
 
+  async function openMapBook(id: string) {
+    // O mapa pode incluir um livro adicionado após a carga inicial da biblioteca.
+    if (!books.some(book => book.id === id)) {
+      const book = await getBook(id)
+      setBooks(current => [...current, book])
+    }
+    setOpenedId(id)
+    setMapView(false)
+  }
+
   function showLibrary(showAll: boolean) {
     // Ao voltar de um livro ou mapa, a lista começa no topo da página.
     window.scrollTo(0, 0)
@@ -220,7 +231,7 @@ export function Bookshelf({ initialBooks, onExit }: ShelfProps) {
       </header>
       {mapView ? <HighlightMaps books={books} onExit={onExit} onLibrary={() => showLibrary(true)}
           busy={mapPending} setBusy={setMapPending}
-          openBook={id => { setOpenedId(id); setMapView(false) }} />
+          openBook={openMapBook} />
         : openedBook ? <BookHighlights key={openedBook.id} book={openedBook} onBack={() => {
             setOpenedId(null)
             // O título da lista volta ao DOM após a renderização.

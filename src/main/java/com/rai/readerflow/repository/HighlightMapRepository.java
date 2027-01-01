@@ -6,6 +6,7 @@ import org.springframework.stereotype.Repository;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Repository
@@ -16,13 +17,41 @@ public class HighlightMapRepository {
         this.jdbc = jdbc;
     }
 
+    private static final String ENTRIES = """
+            SELECT h.id, h.book_id, b.title AS book_title, h.page, h.content
+            FROM highlights h JOIN books b ON b.id = h.book_id
+            WHERE b.owner_id = :owner
+            """;
+    private static final String ENTRY_ORDER = " ORDER BY b.title, b.id, h.page NULLS LAST, h.id";
+
     public List<HighlightMapData.Entry> entries(UUID owner) {
+        return jdbc.sql(ENTRIES + ENTRY_ORDER).param("owner", owner).query(HighlightMapData.Entry.class).list();
+    }
+
+    public List<HighlightMapData.Entry> initialEntries(UUID owner, UUID bookId, Set<UUID> linkedIds) {
+        if (!linkedIds.isEmpty()) {
+            return jdbc.sql(ENTRIES + " AND h.id IN (:ids)" + ENTRY_ORDER)
+                    .param("owner", owner).param("ids", linkedIds).query(HighlightMapData.Entry.class).list();
+        }
+        // Sem conexões, o foco inicial é o primeiro destaque do livro principal.
+        var query = bookId == null
+                ? jdbc.sql(ENTRIES + ENTRY_ORDER + " LIMIT 1")
+                : jdbc.sql(ENTRIES + " AND b.id = :book" + ENTRY_ORDER + " LIMIT 1").param("book", bookId);
+        return query.param("owner", owner).query(HighlightMapData.Entry.class).list();
+    }
+
+    public boolean hasMoreEntries(UUID owner, int loaded) {
         return jdbc.sql("""
-                SELECT h.id, h.book_id, b.title AS book_title, h.page, h.content
-                FROM highlights h JOIN books b ON b.id = h.book_id
-                WHERE b.owner_id = :owner
-                ORDER BY b.title, b.id, h.page NULLS LAST, h.id
-                """).param("owner", owner).query(HighlightMapData.Entry.class).list();
+                SELECT EXISTS (
+                    SELECT 1 FROM highlights h JOIN books b ON b.id = h.book_id
+                    WHERE b.owner_id = :owner OFFSET :loaded
+                )
+                """).param("owner", owner).param("loaded", loaded).query(Boolean.class).single();
+    }
+
+    public Optional<HighlightMapData.MapSummary> findMap(UUID owner, UUID mapId) {
+        return jdbc.sql("SELECT id, name, book_id FROM highlight_maps WHERE owner_id = :owner AND id = :map")
+                .param("owner", owner).param("map", mapId).query(HighlightMapData.MapSummary.class).optional();
     }
 
     public List<HighlightMapData.MapSummary> maps(UUID owner) {
@@ -78,7 +107,7 @@ public class HighlightMapRepository {
                 """).param("owner", owner).param("map", mapId).query(HighlightMapData.Link.class).list();
     }
 
-    // The database orders the pair and checks ownership in the same statement.
+    // A mesma operação verifica a propriedade e ordena o par para evitar conexões duplicadas.
     public int connect(UUID owner, UUID mapId, UUID first, UUID second) {
         return jdbc.sql("""
                 INSERT INTO highlight_links (map_id, first_id, second_id)

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
-  changeLink, deleteHighlight, errorMessage, listHighlightEntries, listHighlightLinks, listHighlightMaps, saveHighlightMap,
+  changeLink, deleteHighlight, errorMessage, getMapOverview, listHighlightEntries, listHighlightMaps, saveHighlightMap,
   deleteHighlightMap, HighlightEditConflict, listHighlights, saveHighlight, SessionExpired, updateHighlight,
   type Book, type Highlight, type HighlightEntry, type HighlightLink, type HighlightMap,
 } from './api'
@@ -54,11 +54,13 @@ export function BookHighlights({ book, onBack, onExit, onProgress, notice: progr
   const [query, setQuery] = useState('')
   const dialog = useRef<HTMLDialogElement>(null)
   const search = normalizeSearch(query)
+  const indexed = useMemo(() => [...(data ?? [])].sort(compareHighlights).map(item => ({
+    item, text: normalizeSearch(item.content ?? ''),
+  })), [data])
   const pageMatch = /^(?:(?:pag\.?|pagina)\s*)?(\d+)$/.exec(search)
-  const visible = (data ?? []).filter(item => {
-    const matchesPage = pageMatch && item.page === Number(pageMatch[1])
-    return matchesPage || normalizeSearch(item.content ?? '').includes(search)
-  }).sort(compareHighlights)
+  const page = pageMatch ? Number(pageMatch[1]) : null
+  const visible = indexed.filter(({ item, text }) =>
+    (page !== null && item.page === page) || text.includes(search))
 
   useEffect(() => {
     if (editor) dialog.current?.showModal()
@@ -137,7 +139,7 @@ export function BookHighlights({ book, onBack, onExit, onProgress, notice: progr
           <p role="status">Nenhum destaque encontrado. <button onClick={() => setQuery('')}>Limpar busca</button></p>
         )}
         {visible.length > 0 && <ul className="list books" aria-label="Destaques do livro">
-          {visible.map(item => <li key={item.id} className="highlight-row">
+          {visible.map(({ item }) => <li key={item.id} className="highlight-row">
             <div><strong className="highlight-page">{pageLabel(item)}</strong><p className="highlight-text">{item.content ?? 'Página marcada'}</p></div>
             <div className="highlight-actions">
               <button aria-label={'Editar ' + highlightLabel(item)}
@@ -178,7 +180,7 @@ export function BookHighlights({ book, onBack, onExit, onProgress, notice: progr
 
 type MapNavigation = {
   onExit: Exit
-  openBook: (id: string) => void
+  openBook: (id: string) => Promise<void>
   busy: boolean
   setBusy: (pending: boolean) => void
 }
@@ -232,7 +234,7 @@ export function HighlightMaps({ onExit, openBook, books, onLibrary, busy, setBus
     setBusy(true)
     setError('')
     try {
-      const map = await saveHighlightMap(name, String(fields.get('bookId')), renaming?.id)
+      const map = await saveHighlightMap(name, String(fields.get('bookId')), renaming)
       setData(current => [...(current ?? []).filter(item => item.id !== map.id), map])
       setEditor(null)
       if (renaming) heading.current?.focus()
@@ -331,39 +333,59 @@ function excerpt(item: HighlightEntry) {
 function HighlightLibrary({
   onExit, openBook, onBack, map, busy, setBusy,
 }: MapNavigation & { map: HighlightMap, onBack: () => void }) {
-  const [load] = useState(() => async (signal: AbortSignal) => {
-    const [entries, links] = await Promise.all([listHighlightEntries(signal), listHighlightLinks(map.id, signal)])
-    return { entries, links }
-  })
+  const [load] = useState(() => (signal: AbortSignal) => getMapOverview(map.id, signal))
   const { data, setData, error: loadError, retry } = useLoad(load, onExit)
+  const [loadAll, setLoadAll] = useState(false)
+  const collection = useLoad(listHighlightEntries, onExit, loadAll && data?.hasMore === true)
   const [focusedId, setFocusedId] = useState<string>()
   const [mode, setMode] = useState<'list' | 'map'>('map')
   const [target, setTarget] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [query, setQuery] = useState('')
-  const linkedIds = new Set(data?.links.flatMap(link => [link.firstId, link.secondId]))
-  const focused = data?.entries.find(item => item.id === focusedId)
-    ?? data?.entries.find(item => linkedIds.has(item.id))
-    ?? data?.entries.find(item => item.bookId === map.bookId)
-    ?? (map.bookId ? undefined : data?.entries[0])
-  const neighborIds = focused && data ? neighborsOf(focused.id, data.links) : new Set<string>()
-  const neighbors = data?.entries.filter(item => neighborIds.has(item.id)) ?? []
-  const choices = data?.entries.filter(item => item.id !== focused?.id && !neighborIds.has(item.id)) ?? []
-  const showList = mode === 'list' && Boolean(data?.entries.length)
+  // A lista e o seletor compartilham a consulta completa, iniciada apenas quando necessária.
+  const entries = collection.data ?? data?.entries
+  const incomplete = data?.hasMore && !collection.data
+  const links = data?.links
+  const { focused, neighbors, choices } = useMemo(() => {
+    const linkedIds = new Set(links?.flatMap(link => [link.firstId, link.secondId]))
+    const focused = entries?.find(item => item.id === focusedId)
+      ?? entries?.find(item => linkedIds.has(item.id))
+      ?? entries?.find(item => item.bookId === map.bookId)
+      ?? (map.bookId ? undefined : entries?.[0])
+    const neighborIds = focused && links ? neighborsOf(focused.id, links) : new Set<string>()
+    const neighbors = entries?.filter(item => neighborIds.has(item.id)) ?? []
+    const choices = entries?.filter(item => item.id !== focused?.id && !neighborIds.has(item.id)) ?? []
+    return { focused, neighbors, choices }
+  }, [entries, links, focusedId, map.bookId])
+  const options = useMemo(() => choices.map(item =>
+    <option key={item.id} value={item.id}>{item.bookTitle} · {excerpt(item)}</option>), [choices])
+  const showList = mode === 'list' && Boolean(entries?.length) && !incomplete
   const normalized = showList ? normalizeSearch(query) : ''
-  const results = normalized
-    ? data?.entries.filter(item => {
-        const text = `${item.bookTitle} ${pageLabel(item)} ${item.content ?? ''}`
-        return normalizeSearch(text).includes(normalized)
-      })
-    : data?.entries
+  const indexed = useMemo(() => entries?.map(item => ({
+    item, text: normalizeSearch(`${item.bookTitle} ${pageLabel(item)} ${item.content ?? ''}`),
+  })), [entries])
+  const results = normalized ? indexed?.filter(row => row.text.includes(normalized)) : indexed
 
   function focus(id: string) {
     setFocusedId(id)
     setTarget('')
     setError('')
     setNotice('')
+  }
+
+  async function open(id: string) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      await openBook(id)
+    } catch (problem) {
+      if (problem instanceof SessionExpired) onExit(problem.message)
+      else setError(errorMessage(problem))
+    } finally {
+      setBusy(false)
+    }
   }
 
   async function connect(other: string, remove = false) {
@@ -397,20 +419,21 @@ function HighlightLibrary({
       <div className="highlights-heading">
         <h1>{map.name}</h1>
         <nav aria-label="Visualização dos destaques">
-          <button aria-pressed={mode === 'list'} onClick={() => setMode('list')}>Lista</button>
+          <button aria-pressed={mode === 'list'} onClick={() => { setMode('list'); setLoadAll(true) }}>Lista</button>
           <button aria-pressed={mode === 'map'} onClick={() => setMode('map')}>Mapa</button>
         </nav>
       </div>
       {!data && <LoadStatus error={loadError} retry={retry} loading="Carregando destaques…" />}
+      {incomplete && loadAll && <LoadStatus error={collection.error} retry={collection.retry} loading="Carregando destaques…" />}
       {data && !focused && !showList && <div className="empty">
-        <p>{data.entries.length ? 'Escolha um destaque na Lista ou salve um no livro principal.' : 'Salve um destaque no livro para começar.'}</p>
-        {map.bookId && <button className="outline" onClick={() => openBook(map.bookId!)}>Abrir livro</button>}
+        <p>{entries?.length || incomplete ? 'Escolha um destaque na Lista ou salve um no livro principal.' : 'Salve um destaque no livro para começar.'}</p>
+        {map.bookId && <button className="outline" disabled={busy} onClick={() => open(map.bookId!)}>Abrir livro</button>}
       </div>}
       {(focused || showList) && <div className={showList ? 'highlight-library' : undefined}>
         {showList && <div className="list">
           <label>Buscar destaques<input type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
           {results?.length ? <ul className="list books">
-            {results.map(item => <li key={item.id}>
+            {results.map(({ item }) => <li key={item.id}>
               <button className="highlight-choice" aria-pressed={focused?.id === item.id} disabled={busy} onClick={() => focus(item.id)}>
                 <span>{excerpt(item)}</span><small>{item.bookTitle} · {pageLabel(item)}</small>
               </button>
@@ -421,7 +444,7 @@ function HighlightLibrary({
           <div className={mode === 'map' ? 'map-center' : undefined}>
             <p className="highlight-page">{focused.bookTitle} · {pageLabel(focused)}</p>
             <p className="highlight-text">{focused.content ?? 'Página marcada'}</p>
-            <button disabled={busy} onClick={() => openBook(focused.bookId)}>Abrir livro ↗</button>
+            <button disabled={busy} onClick={() => open(focused.bookId)}>Abrir livro ↗</button>
           </div>
           <h2 className={mode === 'map' && neighbors.length ? 'visually-hidden' : undefined}>Conexões</h2>
           {neighbors.length === 0 && <p>Conecte este destaque a outra ideia da sua biblioteca.</p>}
@@ -434,19 +457,21 @@ function HighlightLibrary({
                 onClick={() => connect(item.id, true)}>Desconectar</button>
             </li>)}
           </ul>}
-          {choices.length > 0 && <form onSubmit={event => { event.preventDefault(); void connect(target) }}>
+          {(choices.length > 0 || incomplete) && <form onSubmit={event => { event.preventDefault(); void connect(target) }}>
             <label>Conectar a outro destaque
-              <select value={target} disabled={busy} required onChange={event => setTarget(event.target.value)}>
-                <option value="">Escolha um destaque</option>
-                {choices.map(item => <option key={item.id} value={item.id}>{item.bookTitle} · {excerpt(item)}</option>)}
+              <select value={target} disabled={busy} required onChange={event => setTarget(event.target.value)}
+                aria-busy={incomplete && loadAll && !collection.error}
+                onFocus={() => setLoadAll(true)} onPointerEnter={() => setLoadAll(true)}>
+                <option value="">{incomplete && loadAll ? 'Carregando destaques…' : 'Escolha um destaque'}</option>
+                {!incomplete && options}
               </select>
             </label>
             <button className="primary" disabled={busy || !target}>Conectar</button>
           </form>}
-          {error && <p role="alert">{error}</p>}
           <p role="status">{busy ? 'Atualizando conexão…' : notice}</p>
         </section> : <p>Selecione um destaque para ver suas conexões.</p>}
       </div>}
+      {error && <p role="alert">{error}</p>}
     </main>
   )
 }

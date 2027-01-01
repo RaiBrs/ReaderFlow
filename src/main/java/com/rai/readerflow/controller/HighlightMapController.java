@@ -39,6 +39,11 @@ public class HighlightMapController {
         return map.create(ownerId(principal), JsonFields.text(body, "name", true), bookId(body));
     }
 
+    @GetMapping("/highlight-maps/{mapId}/overview")
+    HighlightMapData.Overview overview(Principal principal, @PathVariable UUID mapId) {
+        return map.overview(ownerId(principal), mapId);
+    }
+
     @GetMapping("/highlight-maps/{mapId}/links")
     List<HighlightMapData.Link> links(Principal principal, @PathVariable UUID mapId) {
         return map.links(ownerId(principal), mapId);

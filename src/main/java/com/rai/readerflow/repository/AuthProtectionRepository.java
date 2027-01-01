@@ -12,7 +12,7 @@ public class AuthProtectionRepository {
     }
 
     public boolean recordAttempt(String scope, String subject, int limit) {
-        // The atomic update prevents concurrent requests from sharing the last available attempt.
+        // A atualização atômica impede que duas requisições usem a última tentativa disponível.
         return jdbc.sql("""
                 INSERT INTO auth_attempts (scope, subject, window_expires_at, attempts)
                 VALUES (:scope, :subject, CURRENT_TIMESTAMP + INTERVAL '15 minutes', 1)

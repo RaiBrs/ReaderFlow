@@ -114,7 +114,11 @@ export function Welcome({ notice }: { notice: string }) {
             <p>Guarde passagens dos seus livros e conecte as ideias que merecem uma segunda leitura.</p>
             <button onClick={() => setCreating(true)}>Começar no ReaderFlow</button>
           </div>
-          <img src="/caderno-de-campo.png" alt="" />
+          <picture>
+            <source type="image/webp" srcSet="/caderno-de-campo-660.webp 660w, /caderno-de-campo-1000.webp 1000w"
+              sizes="(max-width: 720px) 330px, (max-width: 1391px) 34vw, 470px" />
+            <img src="/caderno-de-campo.png" width="1254" height="1254" alt="" loading="lazy" decoding="async" />
+          </picture>
         </section>
         <section className="reading-example" aria-label="Exemplo de anotação">
           <div>

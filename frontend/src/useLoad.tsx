@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { errorMessage, SessionExpired } from './api'
 
-export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, onExit?: (notice: string) => void) {
+export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, onExit?: (notice: string) => void, enabled = true) {
   const [data, setData] = useState<T | null>(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
+    if (!enabled) return
     const controller = new AbortController()
     load(controller.signal).then(result => {
       if (!controller.signal.aborted) setData(result)
@@ -16,7 +17,7 @@ export function useLoad<T>(load: (signal: AbortSignal) => Promise<T>, onExit?: (
       else setError(errorMessage(problem))
     })
     return () => controller.abort()
-  }, [load, onExit, attempt])
+  }, [load, onExit, attempt, enabled])
   return {
     data, setData, error,
     retry: () => { setError(''); setAttempt(current => current + 1) },

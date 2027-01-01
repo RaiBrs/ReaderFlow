@@ -5,7 +5,10 @@ import com.rai.readerflow.exception.ApiException;
 import com.rai.readerflow.repository.HighlightMapRepository;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
 
@@ -45,6 +48,20 @@ public class HighlightMapService {
         return title;
     }
 
+    // As consultas precisam enxergar a mesma versão do mapa durante uma edição concorrente.
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public HighlightMapData.Overview overview(UUID owner, UUID mapId) {
+        var map = repository.findMap(owner, mapId).orElseThrow(ApiException::mapNotFound);
+        var links = repository.links(owner, mapId);
+        var linkedIds = new HashSet<UUID>();
+        for (var link : links) {
+            linkedIds.add(link.firstId());
+            linkedIds.add(link.secondId());
+        }
+        var entries = repository.initialEntries(owner, map.bookId(), linkedIds);
+        return new HighlightMapData.Overview(entries, links, repository.hasMoreEntries(owner, entries.size()));
+    }
+
     public List<HighlightMapData.Link> links(UUID owner, UUID mapId) {
         requireMap(owner, mapId);
         return repository.links(owner, mapId);
@@ -61,7 +78,7 @@ public class HighlightMapService {
         try {
             changed = repository.connect(owner, mapId, first, second);
         } catch (DataIntegrityViolationException exception) {
-            // A concurrent deletion may remove one endpoint before the FK is checked.
+            // Uma exclusão concorrente pode remover um destaque antes da verificação da chave estrangeira.
             throw ApiException.highlightNotFound();
         }
         if (changed == 0) throw ApiException.highlightNotFound();
