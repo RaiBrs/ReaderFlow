@@ -18,11 +18,5 @@
         { "key": "X-Frame-Options", "value": "DENY" }
       ]
     }
-  ],
-  "rewrites": [
-    {
-      "source": "/api/:path*",
-      "destination": "https://readerflow-api.onrender.com/api/:path*"
-    }
   ]
 }

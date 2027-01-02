@@ -102,7 +102,20 @@ Para verificar os tipos e gerar a versão de produção, execute `npm.cmd run bu
 
 Em cada ambiente, configure a mesma chave aleatória de 32 bytes em `READERFLOW_LOGIN_PROXY_KEY` no Render e na Vercel. Use uma chave exclusiva por ambiente e mantenha-a fora do bundle do Vite. O middleware da Vercel encaminha a chave e o IP do visitante apenas ao iniciar o login pelo Google. No perfil `prod`, a API recusa o início do login sem esses dados.
 
-Antes de publicar, valide o cadastro e a entrada pelo Google em homologação com duas redes distintas. Confira os avisos de CSP no navegador. A política de origens está em modo de relatório.
+O middleware usa `VERCEL_ENV` para escolher a API. Em produção, usa `https://readerflow-api.onrender.com`. Para um preview, defina `READERFLOW_PREVIEW_API_ORIGIN` na Vercel só para o branch de teste. Informe a origem HTTPS do backend de homologação, sem o caminho `/api`. Sem uma origem válida, o preview responde com HTTP 503. O Vite local continua usando a porta 8080.
+
+Para validar o cadastro e a entrada pelo Google em um preview:
+
+1. Use um PostgreSQL de testes e o perfil `prod` no backend de homologação. Configure a mesma chave de teste no backend e no preview. Caso use um túnel HTTPS, exponha apenas a API de testes.
+2. Cadastre a URL do preview seguida de `/api/login/oauth2/code/google` no cliente OAuth de teste e defina esse endereço completo em `GOOGLE_REDIRECT_URI` no backend. Use o mesmo domínio durante todo o fluxo.
+3. Abra o preview pelo Wi-Fi e pelo celular com o Wi-Fi desligado. Inicie o login uma vez em cada rede. Confirme o retorno à biblioteca e confira os avisos de CSP no navegador.
+4. Em um banco de testes inicialmente vazio, consulte os contadores em até 15 minutos. O resultado esperado é de dois endereços e duas tentativas.
+
+```sql
+SELECT count(*) AS enderecos, sum(attempts) AS tentativas
+FROM auth_attempts
+WHERE scope = 'login-address' AND window_expires_at > now();
+```
 
 Publique primeiro o frontend com a chave configurada. Depois, publique o backend com a mesma chave. O backend exige `expected` nos PATCH de livros, progresso, destaques e mapas. Para abas antigas, copie o rascunho antes de recarregar a página.
 
