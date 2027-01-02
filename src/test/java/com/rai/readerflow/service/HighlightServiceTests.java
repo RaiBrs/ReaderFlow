@@ -69,7 +69,8 @@ class HighlightServiceTests {
         Highlight highlight = new Highlight(bookId, 42, null);
         when(highlights.findByIdAndBookId(highlightId, bookId)).thenReturn(Optional.of(highlight));
         assertThrows(ApiException.class, () -> service.update(owner, bookId, highlightId,
-                new HighlightData.Patch(true, false, new HighlightData.Fields(null, null), null)));
+                new HighlightData.Patch(true, false, new HighlightData.Fields(null, null),
+                        new HighlightData.Fields(42, null))));
         assertEquals(42, highlight.page());
     }
 
@@ -88,7 +89,8 @@ class HighlightServiceTests {
         Highlight highlight = new Highlight(bookId, 42, "Original");
         when(highlights.findByIdAndBookId(highlightId, bookId)).thenReturn(Optional.of(highlight));
         assertEquals(content, service.update(owner, bookId, highlightId,
-                new HighlightData.Patch(false, true, new HighlightData.Fields(null, content), null)).content());
+                new HighlightData.Patch(false, true, new HighlightData.Fields(null, content),
+                        new HighlightData.Fields(null, "Original"))).content());
     }
 
     @ParameterizedTest
@@ -101,7 +103,8 @@ class HighlightServiceTests {
         Highlight highlight = new Highlight(bookId, 42, "Original");
         when(highlights.findByIdAndBookId(highlightId, bookId)).thenReturn(Optional.of(highlight));
         assertThrows(ApiException.class, () -> service.update(owner, bookId, highlightId,
-                new HighlightData.Patch(true, true, new HighlightData.Fields(50, content), null)));
+                new HighlightData.Patch(true, true, new HighlightData.Fields(50, content),
+                        new HighlightData.Fields(42, "Original"))));
         assertEquals(42, highlight.page());
         assertEquals("Original", highlight.content());
     }

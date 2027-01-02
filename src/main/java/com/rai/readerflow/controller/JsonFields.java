@@ -21,8 +21,9 @@ final class JsonFields {
         if (changed.isEmpty()) {
             throw ApiException.invalid("Informe pelo menos um campo para alterar.");
         }
-        // Durante a transição, abas antigas ainda enviam PATCH sem expected.
-        if (!body.containsKey("expected")) return null;
+        if (!body.containsKey("expected")) {
+            throw ApiException.invalid("A edição precisa dos valores originais. Copie o rascunho e recarregue a página.");
+        }
         if (!(body.get("expected") instanceof Map<?, ?> expected)
                 || !expected.keySet().equals(changed)) {
             throw ApiException.invalid("Informe em expected o valor original de cada campo alterado.");

@@ -44,7 +44,7 @@ public class HighlightController {
         Map<?, ?> expected = JsonFields.expected(body);
         HighlightData.Patch patch = new HighlightData.Patch(
                 body.containsKey("page"), body.containsKey("content"),
-                fields(body), expected == null ? null : fields(expected));
+                fields(body), fields(expected));
         return highlights.update(ownerId(principal), bookId, highlightId, patch);
     }
 

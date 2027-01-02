@@ -302,7 +302,9 @@ test('registra uma página, conecta ideias entre livros e revisita o mapa', asyn
     if (path === '/api/books/first/highlights' && method === 'GET') return route.fulfill({ json: notes.get(first.id) })
     expect(req.headers()['x-csrf-token']).toBe('reader')
     if (path === '/api/highlight-maps/other-map' && method === 'PATCH') {
-      expect(req.postDataJSON()).toEqual({ name: 'Fernand e a traição', bookId: first.id })
+      expect(req.postDataJSON()).toEqual({
+        name: 'Fernand e a traição', bookId: first.id, expected: { name: 'Conexões existentes', bookId: null },
+      })
       maps[0].bookId = first.id
       maps[0].name = 'Fernand e a traição'
       return route.fulfill({ json: maps[0] })
@@ -441,8 +443,11 @@ test('renomear em outra aba preserva o livro principal alterado', async ({ page,
   await context.route('**/api/auth/csrf', route => route.fulfill({ json: { headerName: 'X-CSRF-TOKEN', token: 'reader' } }))
   await context.route('**/api/highlight-maps', route => route.fulfill({ json: [map] }))
   await context.route('**/api/highlight-maps/map', route => {
-    const changes = route.request().postDataJSON()
-    writes.push(changes)
+    const { expected, ...changes } = route.request().postDataJSON()
+    writes.push(route.request().postDataJSON())
+    if (Object.entries(expected).some(([field, value]) => map[field as keyof typeof map] !== value)) {
+      return route.fulfill({ status: 409, json: { current: map } })
+    }
     map = { ...map, ...changes }
     return route.fulfill({ json: map })
   })
@@ -458,7 +463,10 @@ test('renomear em outra aba preserva o livro principal alterado', async ({ page,
   await page.getByLabel('Nome do mapa').fill('Novo nome')
   await page.getByRole('button', { name: 'Salvar alterações' }).click()
   await expect(page.getByRole('button', { name: 'Novo nome Segundo' })).toBeVisible()
-  expect(writes).toEqual([{ name: 'Ideias', bookId: 'second' }, { name: 'Novo nome' }])
+  expect(writes).toEqual([
+    { bookId: 'second', expected: { bookId: 'first' } },
+    { name: 'Novo nome', expected: { name: 'Ideias' } },
+  ])
   await page.reload()
   await page.getByRole('button', { name: 'Mapas', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Novo nome Segundo' })).toBeVisible()
@@ -512,7 +520,18 @@ test('ordena mapas em português com desempate por ID após salvar e recarregar'
   await expect(cards).toHaveText([/Árvore\s*Livro/, /Árvore\s*Outro/, /Zebra/])
   await page.getByRole('button', { name: 'Editar mapa Zebra' }).click()
   await page.getByLabel('Nome do mapa').fill('Zoologia')
+  await page.route('**/api/highlight-maps/z', route => {
+    maps[0].name = 'Zoologia salva'
+    return route.fulfill({ status: 409, json: { current: maps[0] } })
+  }, { times: 1 })
   await page.getByRole('button', { name: 'Salvar alterações' }).click()
+  await expect(page.getByRole('alert')).toContainText('Zoologia salva')
+  await expect(page.getByLabel('Nome do mapa')).toHaveValue('Zoologia')
+  await page.route('**/api/highlight-maps/z', route => {
+    expect(route.request().postDataJSON()).toEqual({ name: 'Zoologia', expected: { name: 'Zoologia salva' } })
+    return route.fallback()
+  }, { times: 1 })
+  await page.getByRole('button', { name: 'Confirmar alterações' }).click()
   await expect(cards).toHaveText([/Árvore\s*Livro/, /Árvore\s*Outro/, /Zoologia/])
   await page.reload()
   await openMaps()

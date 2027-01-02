@@ -44,6 +44,45 @@ jobs:
       - name: Compilar e testar o backend
         run: mvn --batch-mode --no-transfer-progress verify
 
+  security:
+    name: Dependências e imagem
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Resolver dependências diretas e transitivas do Maven
+        run: mvn --batch-mode --no-transfer-progress dependency:copy-dependencies
+
+      - name: Verificar dependências Java
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: target/dependency
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+
+      - name: Montar imagem local do backend
+        run: docker build -t readerflow:ci .
+
+      - name: Verificar a imagem final
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: readerflow:ci
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          exit-code: '1'
+
   frontend:
     name: Frontend
     runs-on: ubuntu-24.04
@@ -64,6 +103,9 @@ jobs:
 
       - name: Instalar dependências
         run: npm ci
+
+      - name: Verificar dependências do frontend
+        run: npm audit --audit-level=high
 
       - name: Verificar tipos e gerar a versão de produção
         run: npm run build

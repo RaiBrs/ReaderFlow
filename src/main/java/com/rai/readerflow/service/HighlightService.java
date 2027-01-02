@@ -46,9 +46,9 @@ public class HighlightService {
         Book book = books.requireForUpdate(bookId, ownerId);
         Highlight highlight = findHighlight(bookId, highlightId);
         HighlightData.Fields expected = patch.expected();
-        if (expected != null && (
+        if (
                 (patch.pageProvided() && !Objects.equals(highlight.page(), expected.page()))
-                || (patch.contentProvided() && !Objects.equals(highlight.content(), expected.content())))) {
+                || (patch.contentProvided() && !Objects.equals(highlight.content(), expected.content()))) {
             throw new EditConflict(response(highlight));
         }
 

@@ -2,6 +2,7 @@ package com.rai.readerflow.service;
 
 import com.rai.readerflow.dto.HighlightMapData;
 import com.rai.readerflow.exception.ApiException;
+import com.rai.readerflow.exception.EditConflict;
 import com.rai.readerflow.repository.HighlightMapRepository;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
@@ -10,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 @Service
@@ -32,8 +34,19 @@ public class HighlightMapService {
         return repository.create(owner, validatedName(name), bookId).orElseThrow(ApiException::bookNotFound);
     }
 
-    public HighlightMapData.MapSummary update(UUID owner, UUID mapId, String name, UUID bookId) {
-        return repository.update(owner, mapId, validatedName(name), bookId).orElseThrow(ApiException::mapNotFound);
+    @Transactional
+    public HighlightMapData.MapSummary update(UUID owner, UUID mapId, HighlightMapData.Patch patch) {
+        // A leitura e a gravação compartilham o bloqueio, inclusive entre instâncias do backend.
+        var current = repository.findMapForUpdate(owner, mapId).orElseThrow(ApiException::mapNotFound);
+        var changes = patch.changes();
+        var expected = patch.expected();
+        if ((changes.name() != null && !current.name().equals(expected.name()))
+                || (changes.bookId() != null && !Objects.equals(current.bookId(), expected.bookId()))) {
+            throw new EditConflict("O mapa foi alterado em outra aba. Confira os valores salvos.", current);
+        }
+
+        String name = changes.name() == null ? current.name() : validatedName(changes.name());
+        return repository.update(owner, mapId, name, changes.bookId()).orElseThrow(ApiException::mapNotFound);
     }
 
     public void delete(UUID owner, UUID mapId) {

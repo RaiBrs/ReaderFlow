@@ -54,6 +54,13 @@ public class HighlightMapRepository {
                 .param("owner", owner).param("map", mapId).query(HighlightMapData.MapSummary.class).optional();
     }
 
+    public Optional<HighlightMapData.MapSummary> findMapForUpdate(UUID owner, UUID mapId) {
+        return jdbc.sql("""
+                SELECT id, name, book_id FROM highlight_maps
+                WHERE owner_id = :owner AND id = :map FOR UPDATE
+                """).param("owner", owner).param("map", mapId).query(HighlightMapData.MapSummary.class).optional();
+    }
+
     public List<HighlightMapData.MapSummary> maps(UUID owner) {
         return jdbc.sql("SELECT id, name, book_id FROM highlight_maps WHERE owner_id = :owner ORDER BY name, id")
                 .param("owner", owner).query(HighlightMapData.MapSummary.class).list();

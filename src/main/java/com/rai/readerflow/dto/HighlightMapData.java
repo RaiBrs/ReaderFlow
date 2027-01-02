@@ -13,4 +13,8 @@ public final class HighlightMapData {
     public record Overview(List<Entry> entries, List<Link> links, boolean hasMore) {}
 
     public record MapSummary(UUID id, String name, UUID bookId) {}
+
+    public record Fields(String name, UUID bookId) {}
+
+    public record Patch(Fields changes, Fields expected) {}
 }

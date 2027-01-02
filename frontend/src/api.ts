@@ -48,6 +48,12 @@ export interface HighlightMap {
   bookId?: string | null
 }
 
+export class MapEditConflict extends Error {
+  constructor(message: string, readonly current: HighlightMap) {
+    super(message)
+  }
+}
+
 function isMap(value: unknown): value is HighlightMap {
   return isObject(value) && typeof value.id === 'string' && typeof value.name === 'string'
     && (value.bookId == null || typeof value.bookId === 'string')
@@ -88,10 +94,24 @@ export function listHighlightMaps(signal?: AbortSignal) {
   return readList('/highlight-maps', isMap, signal)
 }
 
-export async function saveHighlightMap(name: string, bookId: string, original: HighlightMap | null) {
+export async function saveHighlightMap(name: string, bookId: string, original: HighlightMap | null, current = original) {
   const path = '/highlight-maps' + (original ? '/' + encodeURIComponent(original.id) : '')
-  // Omitir o vínculo intacto preserva uma troca de livro feita em outra aba.
-  const body = original?.bookId === bookId ? { name } : { name, bookId }
+  let body: object = { name, bookId }
+  if (original && current) {
+    // O rascunho define os campos alterados. Só uma confirmação usa a versão mais recente.
+    const changes: Partial<HighlightMap> = {}
+    const expected: Partial<HighlightMap> = {}
+    if (name !== original.name) {
+      changes.name = name
+      expected.name = current.name
+    }
+    if (bookId !== original.bookId) {
+      changes.bookId = bookId
+      expected.bookId = current.bookId ?? null
+    }
+    if (!Object.keys(changes).length) return current
+    body = { ...changes, expected }
+  }
   const map = await write(path, body, original ? 'PATCH' : 'POST')
   if (!isMap(map)) throw new Error('A API retornou um mapa inválido.')
   return map
@@ -206,6 +226,10 @@ async function request(path: string, options: RequestInit = {}): Promise<unknown
       if (response.status === 409 && isObject(data) && isHighlight(data.current)) {
         const message = typeof data.detail === 'string' ? data.detail : 'O destaque foi alterado.'
         throw new HighlightEditConflict(message, data.current)
+      }
+      if (response.status === 409 && isObject(data) && isMap(data.current)) {
+        const message = typeof data.detail === 'string' ? data.detail : 'O mapa foi alterado.'
+        throw new MapEditConflict(message, data.current)
       }
       if (isObject(data) && typeof data.detail === 'string') throw new Error(data.detail)
       throw new Error('Não foi possível concluir a operação. Verifique os dados.')

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   changeLink, deleteHighlight, errorMessage, getMapOverview, listHighlightEntries, listHighlightMaps, saveHighlightMap,
-  deleteHighlightMap, HighlightEditConflict, listHighlights, saveHighlight, SessionExpired, updateHighlight,
+  deleteHighlightMap, HighlightEditConflict, listHighlights, MapEditConflict, saveHighlight, SessionExpired, updateHighlight,
   type Book, type Highlight, type HighlightEntry, type HighlightLink, type HighlightMap,
 } from './api'
 import { BookProgress } from './BookProgress'
@@ -198,6 +198,7 @@ export function HighlightMaps({ onExit, openBook, books, onLibrary, busy, setBus
   const { data: maps, setData, error: loadError, retry } = useLoad(listHighlightMaps, onExit)
   const [selected, setSelected] = useState<HighlightMap | null>(null)
   const [editor, setEditor] = useState<HighlightMap | 'new' | null>(null)
+  const [mapConflict, setMapConflict] = useState<MapEditConflict | null>(null)
   const [deleting, setDeleting] = useState<HighlightMap | null>(null)
   const confirmation = useRef<HTMLDialogElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -234,14 +235,18 @@ export function HighlightMaps({ onExit, openBook, books, onLibrary, busy, setBus
     setBusy(true)
     setError('')
     try {
-      const map = await saveHighlightMap(name, String(fields.get('bookId')), renaming)
+      const map = await saveHighlightMap(name, String(fields.get('bookId')), renaming, mapConflict?.current ?? renaming)
+      setMapConflict(null)
       setData(current => [...(current ?? []).filter(item => item.id !== map.id), map])
       setEditor(null)
       if (renaming) heading.current?.focus()
       else setSelected(map)
     } catch (problem) {
       if (problem instanceof SessionExpired) onExit(problem.message)
-      else setError(errorMessage(problem))
+      else if (problem instanceof MapEditConflict) {
+        setMapConflict(problem)
+        setData(current => current?.map(item => item.id === problem.current.id ? problem.current : item) ?? [])
+      } else setError(errorMessage(problem))
     } finally {
       setBusy(false)
     }
@@ -269,13 +274,20 @@ export function HighlightMaps({ onExit, openBook, books, onLibrary, busy, setBus
         </select>
       </label>
       {error && <p role="alert">{error}</p>}
+      {mapConflict && <p role="alert">
+        {mapConflict.message} Nome salvo: {mapConflict.current.name}. Livro principal:{' '}
+        {bookTitles.get(mapConflict.current.bookId ?? '') ?? 'Sem livro vinculado'}.
+      </p>}
       <div className="actions">
         <button type="button" disabled={busy} onClick={() => {
           setEditor(null)
+          setMapConflict(null)
           setError('')
           heading.current?.focus()
         }}>Cancelar</button>
-        <button className="primary" disabled={busy}>{busy ? 'Salvando…' : renaming ? 'Salvar alterações' : 'Criar mapa'}</button>
+        <button className="primary" disabled={busy}>
+          {busy ? 'Salvando…' : mapConflict ? 'Confirmar alterações' : renaming ? 'Salvar alterações' : 'Criar mapa'}
+        </button>
       </div>
     </form>}
     {maps && !books.length && <div className="empty">
@@ -286,13 +298,22 @@ export function HighlightMaps({ onExit, openBook, books, onLibrary, busy, setBus
       <div className="empty"><p>Crie um mapa para reunir conexões sobre um tema.</p></div>}
     {visibleMaps.length > 0 && <ul className="books map-gallery" aria-label="Seus mapas">
       {visibleMaps.map(map => <li key={map.id}>
-        <button className="map-card" disabled={busy} onClick={() => { setEditor(null); setError(''); setSelected(map) }}>
+        <button className="map-card" disabled={busy} onClick={() => {
+          setEditor(null)
+          setMapConflict(null)
+          setError('')
+          setSelected(map)
+        }}>
           <span>{map.name}<small>{bookTitles.get(map.bookId ?? '') ?? 'Sem livro vinculado'}</small></span>
           <span aria-hidden="true">→</span>
         </button>
         <div className="map-actions">
           <button disabled={busy || !books.length} aria-label={'Editar mapa ' + map.name}
-            onClick={() => { setEditor(map); setError('') }}>Editar</button>
+            onClick={() => {
+              setEditor(map)
+              setMapConflict(null)
+              setError('')
+            }}>Editar</button>
           <button className="danger" disabled={busy} aria-label={'Excluir mapa ' + map.name}
             onClick={() => {
               setDeleting(map)

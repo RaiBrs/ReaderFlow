@@ -82,17 +82,17 @@ async function api(page: Page | BrowserContext, options: ApiOptions = {}) {
         ? { currentPage: 1, expected: { currentPage: 0 } }
         : request.postDataJSON()
       const fields = Object.keys(changes) as (keyof Book)[]
-      if (!fields.length || (expected !== undefined && (
-        !expected || typeof expected !== 'object' || Array.isArray(expected)
-        || Object.keys(expected).length !== fields.length || fields.some(field => !(field in expected))
-      ))) return route.fulfill({ status: 400 })
-      if (expected && fields.some(field => {
+      if (!fields.length || !expected || typeof expected !== 'object' || Array.isArray(expected)
+        || Object.keys(expected).length !== fields.length || fields.some(field => !(field in expected))) {
+        return route.fulfill({ status: 400 })
+      }
+      if (fields.some(field => {
         const value = expected[field]
         if (field === 'author') return value !== null && typeof value !== 'string'
         if (field === 'title') return typeof value !== 'string'
         return !Number.isInteger(value)
       })) return route.fulfill({ status: 400 })
-      if (expected && fields.some(field => expected[field] !== target[field])) {
+      if (fields.some(field => expected[field] !== target[field])) {
         return route.fulfill({ status: 409, json: { detail: 'O livro foi alterado.', current: target } })
       }
       if (path.endsWith('/progress')) {
@@ -119,8 +119,8 @@ async function api(page: Page | BrowserContext, options: ApiOptions = {}) {
   return writes
 }
 
-test('simulação aceita PATCH antigo e distingue expected inválido de conflito', async ({ page }) => {
-  await api(page)
+test('simulação rejeita PATCH antigo e distingue expected inválido de conflito', async ({ page }) => {
+  await api(page, { books: [{ ...reading, title: 'Original' }] })
   await page.goto('/')
   const statuses = await page.evaluate(async () => {
     const patch = async (body: object) => {
@@ -139,7 +139,7 @@ test('simulação aceita PATCH antigo e distingue expected inválido de conflito
       await patch({ title: 'Edição nova', expected: { title: 'Edição antiga' } }),
     ]
   })
-  expect(statuses).toEqual([200, 400, 400, 409, 200])
+  expect(statuses).toEqual([400, 400, 400, 200, 409])
 })
 
 test('aguarda a inicialização e abre o login automaticamente quando o servidor responde', async ({ page }) => {

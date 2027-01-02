@@ -5,6 +5,9 @@ spring:
         registration:
           google:
             redirect-uri: "${GOOGLE_REDIRECT_URI:https://readerflow.vercel.app/api/login/oauth2/code/google}"
+readerflow:
+  login-proxy:
+    required: true
 server:
   servlet:
     session:

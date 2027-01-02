@@ -75,13 +75,13 @@ class LibraryApiTests {
         mvc.perform(request(put(pair), other)).andExpect(status().isNotFound());
         mvc.perform(request(put(pair), owner)).andExpect(status().isNoContent());
         mvc.perform(json(patch(mapPath), other, """
-                {"name":"Outro leitor"}
+                {"name":"Outro leitor","expected":{"name":"Conexões existentes"}}
                 """)).andExpect(status().isNotFound());
         mvc.perform(json(patch(mapPath), owner, """
-                {"name":"   "}
+                {"name":"   ","expected":{"name":"Conexões existentes"}}
                 """)).andExpect(status().isBadRequest());
         mvc.perform(json(patch(mapPath), owner, """
-                {"name":"  Dantès na prisão  "}
+                {"name":"  Dantès na prisão  ","expected":{"name":"Conexões existentes"}}
                 """)).andExpect(status().isOk()).andExpect(jsonPath("$.name").value("Dantès na prisão"));
         mvc.perform(request(put(reverse), owner)).andExpect(status().isNoContent());
         mvc.perform(request(delete(reverse), other)).andExpect(status().isNotFound());
@@ -117,10 +117,10 @@ class LibraryApiTests {
                 .andExpect(jsonPath("$.hasMore").value(true));
         String secondId = second.substring(BOOKS.length() + 1);
         mvc.perform(json(patch(map), owner, """
-                {"name":"Ideias","bookId":"%s"}
+                {"bookId":"%s","expected":{"bookId":null}}
                 """.formatted(secondId))).andExpect(status().isOk());
         mvc.perform(json(patch(map), owner, """
-                {"name":"Novo nome"}
+                {"name":"Novo nome","expected":{"name":"Ideias"}}
                 """)).andExpect(status().isOk()).andExpect(jsonPath("$.bookId").value(secondId));
         mvc.perform(request(get(overview), owner)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.entries[0].id").value(connected));
@@ -153,12 +153,16 @@ class LibraryApiTests {
         var created = mvc.perform(json(post(maps), owner, body.formatted(bookId)))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.bookId").value(bookId)).andReturn();
         String map = maps + "/" + JsonPath.read(created.getResponse().getContentAsString(), "$.id");
-        mvc.perform(json(patch(map), owner, body.formatted(foreign))).andExpect(status().isNotFound());
+        mvc.perform(json(patch(map), owner, """
+                {"bookId":"%s","expected":{"bookId":"%s"}}
+                """.formatted(foreign, bookId))).andExpect(status().isNotFound());
         mvc.perform(request(get(maps), owner)).andExpect(jsonPath("$[0].bookId").value(bookId));
         String pair = "/links/" + first + "/" + second;
         mvc.perform(request(put(map + pair), owner)).andExpect(status().isNoContent());
         String otherMap = createMap(owner, "Outro");
-        mvc.perform(json(patch(otherMap), owner, body.formatted(bookId))).andExpect(status().isOk());
+        mvc.perform(json(patch(otherMap), owner, """
+                {"bookId":"%s","expected":{"bookId":null}}
+                """.formatted(bookId))).andExpect(status().isOk());
         mvc.perform(request(put(otherMap + pair), owner)).andExpect(status().isNoContent());
         mvc.perform(request(delete(map), other)).andExpect(status().isNotFound());
         mvc.perform(request(delete(map), owner)).andExpect(status().isNoContent());
@@ -292,7 +296,7 @@ class LibraryApiTests {
                 """)).andExpect(status().isNotFound());
         mvc.perform(request(get(ownedBook + "/highlights"), stranger)).andExpect(status().isNotFound());
         mvc.perform(json(patch(highlight), stranger, """
-                {"content":"Tentativa"}
+                {"content":"Tentativa","expected":{"content":null}}
                 """)).andExpect(status().isNotFound());
         mvc.perform(request(delete(highlight), stranger)).andExpect(status().isNotFound());
         mvc.perform(request(delete(otherBook + "/highlights/" + highlightId), owner))
@@ -364,11 +368,11 @@ class LibraryApiTests {
         String id = JsonPath.read(created.getResponse().getContentAsString(), "$.id");
         String url = passages + "/" + id;
         mvc.perform(json(patch(url), reader, """
-                {"page":null}
+                {"page":null,"expected":{"page":1}}
                 """)).andExpect(status().isBadRequest());
         mvc.perform(request(get(passages), reader)).andExpect(jsonPath("$[0].page").value(1));
         mvc.perform(json(patch(url), reader, """
-                {"page":null,"content":"Somente texto"}
+                {"page":null,"content":"Somente texto","expected":{"page":1,"content":null}}
                 """)).andExpect(status().isOk()).andExpect(jsonPath("$.page").isEmpty())
                 .andExpect(jsonPath("$.content").value("Somente texto"));
         mvc.perform(request(delete(url), reader)).andExpect(status().isNoContent());
@@ -514,28 +518,55 @@ class LibraryApiTests {
     }
 
     @Test
-    void acceptsLegacyPatchesAndDetectsConflictsWithNewClients() throws Exception {
+    void rejectsLegacyPatchesWithoutChangingStoredData() throws Exception {
         Client reader = googleLogin();
         String book = createBook(reader, "Livro", 100);
+        String highlight = book + "/highlights/" + createHighlight(reader, book);
+        String map = createMap(reader, "Ideias");
         mvc.perform(json(patch(book), reader, """
                 {"title":"Edição antiga","author":"Ana","totalPages":120}
-                """)).andExpect(status().isOk()).andExpect(jsonPath("$.title").value("Edição antiga"))
-                .andExpect(jsonPath("$.author").value("Ana")).andExpect(jsonPath("$.totalPages").value(120));
-        mvc.perform(json(patch(book), reader, """
-                {"author":null}
-                """)).andExpect(status().isOk()).andExpect(jsonPath("$.author").isEmpty());
+                """)).andExpect(status().isBadRequest());
         mvc.perform(json(patch(book + "/progress"), reader, """
                 {"currentPage":10}
-                """)).andExpect(status().isOk()).andExpect(jsonPath("$.currentPage").value(10));
-        mvc.perform(json(patch(book), reader, """
-                {"title":"Edição nova","expected":{"title":"Livro"}}
-                """)).andExpect(status().isConflict()).andExpect(jsonPath("$.current.title").value("Edição antiga"));
-        mvc.perform(json(patch(book + "/progress"), reader, """
-                {"currentPage":20,"expected":{"currentPage":0}}
-                """)).andExpect(status().isConflict()).andExpect(jsonPath("$.current.currentPage").value(10));
-        mvc.perform(json(patch(book), reader, """
-                {"title":"Edição nova","expected":{"title":"Edição antiga"}}
-                """)).andExpect(status().isOk()).andExpect(jsonPath("$.title").value("Edição nova"));
+                """)).andExpect(status().isBadRequest());
+        mvc.perform(json(patch(highlight), reader, """
+                {"page":10}
+                """)).andExpect(status().isBadRequest());
+        mvc.perform(json(patch(map), reader, """
+                {"name":"Edição antiga"}
+                """)).andExpect(status().isBadRequest());
+        mvc.perform(request(get(book), reader)).andExpect(jsonPath("$.title").value("Livro"))
+                .andExpect(jsonPath("$.author").isEmpty()).andExpect(jsonPath("$.totalPages").value(100))
+                .andExpect(jsonPath("$.currentPage").value(0));
+        mvc.perform(request(get(book + "/highlights"), reader)).andExpect(jsonPath("$[0].page").value(42));
+        mvc.perform(request(get("/api/highlight-maps"), reader)).andExpect(jsonPath("$[0].name").value("Ideias"));
+    }
+
+    @Test
+    void rejectsStaleMapFieldsAtomicallyAndPreservesIndependentChanges() throws Exception {
+        Client reader = googleLogin();
+        String map = createMap(reader, "Ideias");
+        String bookId = createBook(reader, "Livro", 100).substring(BOOKS.length() + 1);
+        mvc.perform(json(patch(map), reader, """
+                {"bookId":"%s","expected":{"bookId":null}}
+                """.formatted(bookId))).andExpect(status().isOk());
+        mvc.perform(json(patch(map), reader, """
+                {"name":"Novo nome","bookId":"%s","expected":{"name":"Ideias","bookId":null}}
+                """.formatted(bookId))).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.current.name").value("Ideias"))
+                .andExpect(jsonPath("$.current.bookId").value(bookId));
+        mvc.perform(json(patch(map), reader, """
+                {"name":"Novo nome","expected":{"name":"Ideias"}}
+                """)).andExpect(status().isOk()).andExpect(jsonPath("$.bookId").value(bookId));
+        mvc.perform(json(patch(map), reader, """
+                {"name":"Rascunho","expected":{"name":"Ideias"}}
+                """)).andExpect(status().isConflict()).andExpect(jsonPath("$.current.name").value("Novo nome"));
+        mvc.perform(json(patch(map), googleLogin(), """
+                {"name":"Privado","expected":{"name":"Ideias"}}
+                """)).andExpect(status().isNotFound()).andExpect(jsonPath("$.current").doesNotExist());
+        mvc.perform(json(patch(map), reader, """
+                {"name":"Inválido","expected":{"bookId":null}}
+                """)).andExpect(status().isBadRequest());
     }
 
     @Test
@@ -757,7 +788,8 @@ class LibraryApiTests {
                         "{\"page\":42,\"content\":\"%s\"}".formatted(content + "A")))
                 .andExpect(status().isBadRequest());
         mvc.perform(json(patch(highlight), reader,
-                        "{\"page\":50,\"content\":\"%s\"}".formatted(content + "A")))
+                        "{\"page\":50,\"content\":\"%s\",\"expected\":{\"page\":null,\"content\":\"%s\"}}"
+                                .formatted(content + "A", content)))
                 .andExpect(status().isBadRequest());
         mvc.perform(request(get(highlights), reader)).andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].content").value(content))

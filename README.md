@@ -98,6 +98,17 @@ Para verificar os tipos e gerar a versão de produção, execute `npm.cmd run bu
 </details>
 
 <details>
+<summary>Configuração do login e das edições em produção</summary>
+
+Em cada ambiente, configure a mesma chave aleatória de 32 bytes em `READERFLOW_LOGIN_PROXY_KEY` no Render e na Vercel. Use uma chave exclusiva por ambiente e mantenha-a fora do bundle do Vite. O middleware da Vercel encaminha a chave e o IP do visitante apenas ao iniciar o login pelo Google. No perfil `prod`, a API recusa o início do login sem esses dados.
+
+Antes de publicar, valide o cadastro e a entrada pelo Google em homologação com duas redes distintas. Confira os avisos de CSP no navegador. A política de origens está em modo de relatório.
+
+Publique primeiro o frontend com a chave configurada. Depois, publique o backend com a mesma chave. O backend exige `expected` nos PATCH de livros, progresso, destaques e mapas. Para abas antigas, copie o rascunho antes de recarregar a página.
+
+</details>
+
+<details>
 <summary>Executar os testes</summary>
 
 Para os testes do backend, configure as variáveis de conexão para um banco PostgreSQL exclusivo de testes. A suíte aplica as migrações e grava dados nesse banco. Na raiz do projeto, execute `mvn.cmd verify`.

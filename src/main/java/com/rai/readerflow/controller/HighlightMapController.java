@@ -51,11 +51,15 @@ public class HighlightMapController {
 
     @PatchMapping("/highlight-maps/{mapId}")
     HighlightMapData.MapSummary update(Principal principal, @PathVariable UUID mapId, @RequestBody Map<String, Object> body) {
-        JsonFields.allowOnly(body, "name", "bookId");
-        return map.update(ownerId(principal), mapId, JsonFields.text(body, "name", true), bookId(body));
+        JsonFields.allowOnly(body, "name", "bookId", "expected");
+        Map<?, ?> expected = JsonFields.expected(body);
+        var changes = new HighlightMapData.Fields(JsonFields.text(body, "name", body.containsKey("name")), bookId(body));
+        var original = new HighlightMapData.Fields(JsonFields.text(expected, "name", expected.containsKey("name")),
+                expected.get("bookId") == null ? null : bookId(expected));
+        return map.update(ownerId(principal), mapId, new HighlightMapData.Patch(changes, original));
     }
 
-    private static UUID bookId(Map<String, Object> body) {
+    private static UUID bookId(Map<?, ?> body) {
         if (!body.containsKey("bookId")) return null;
         String id = JsonFields.text(body, "bookId", true);
         try {
